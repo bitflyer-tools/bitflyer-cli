@@ -38,7 +38,7 @@ describe 'Coordinating protective stops with counter trades', :stop_state, :coun
     end
 
     def parent_order_page(highest_id)
-      highest_id.downto(highest_id - 99).map { |id| { 'id' => id, 'parent_order_type' => 'IFDOCO' } }
+      highest_id.downto(highest_id - 99).map { |id| { 'id' => id, 'parent_order_type' => 'LIMIT' } }
     end
 
     { run_stop: StopByRangeCommand::LookupFailed, run_counter_trade: Thor::Error }.each do |command, error|
