@@ -140,6 +140,10 @@ their hashed filename, so any unverified record in the shared stop state
 directory blocks the offset. Check the stop outcome and current position in
 bitFlyer before removing the unverified record and retrying.
 
+Both `stop_by_range` and `counter_trade` request up to 10 pages of active parent
+orders. If the scan needs another page to determine whether a stop exists, the
+command reports a lookup error and exits with status 1 without submitting an order.
+
 `bitflyer counter_trade` coordinates runs for each product on the same machine
 when they share an OS account and state directory. The command saves a record
 under `$XDG_STATE_HOME/bitflyer-cli/counter-trades` (default

@@ -23,7 +23,7 @@ module Bitflyer
       private
 
       def verify_active_orders!(offset_side)
-        order = @lookup.find('ACTIVE') { |entry| protective_stop?(entry, offset_side) }
+        order = @lookup.find_active { |entry| protective_stop?(entry, offset_side) }
         return unless order
 
         raise Thor::Error, "Active protective stop#{order_identifier(order)} conflicts with the counter trade."
