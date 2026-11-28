@@ -134,6 +134,10 @@ market. An active standalone stop on the offset side or an unverifiable lookup
 blocks the trade. The command prints the conflicting order ID when available so
 you can resolve the order before retrying.
 
+Both `stop_by_range` and `counter_trade` request up to 10 pages of active parent
+orders. If the scan needs another page to determine whether a stop exists, the
+command reports a lookup error and exits with status 1 without submitting an order.
+
 `bitflyer counter_trade` coordinates runs for each product on the same machine
 when they share an OS account and state directory. The command saves a record
 under `$XDG_STATE_HOME/bitflyer-cli/counter-trades` (default
@@ -194,8 +198,19 @@ bitflyer executions --child-order-id JOR20150707-084555-022523
 bitflyer executions --child-order-acceptance-id JRF20150707-050237-639234
 ```
 
-An empty page prints `No executions found.` A failed lookup prints an error
-to stderr and exits unsuccessfully.
+Add `--all` to page backward through the entire execution history instead of
+just the latest 100 fills, and `--export PATH` to write the result as CSV
+(with a header row, in the same column order as the table) instead of
+printing a table. Combine both to export the full history, for example for
+bookkeeping or Japan's annual report of realized gains on margin FX trading:
+
+```sh
+bitflyer executions --all --export executions.csv
+```
+
+An empty page prints `No executions found.` A failed lookup, including
+exceeding the pagination request limit, prints an error to stderr and exits
+unsuccessfully.
 
 ## Troubleshooting
 
