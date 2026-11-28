@@ -126,11 +126,15 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
   def poll_account
     loop do
       sleep 5
-      update_balance
+      refresh_balance
       evaluate_alerts
-    rescue *Bitflyer::Cli::PersistentHTTPClient::COMMUNICATION_ERRORS
-      mark_account_stale
     end
+  end
+
+  def refresh_balance
+    update_balance
+  rescue *Bitflyer::Cli::PersistentHTTPClient::COMMUNICATION_ERRORS
+    mark_account_stale
   end
 
   def build_alert_notifier(options)
@@ -159,9 +163,9 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
   def evaluate_alerts
     return unless @alert_notifier
 
-    position, balance = @account_snapshot
+    position, balance, stale = @account_snapshot
     price = fresh_price
-    estimated_balance = price && (balance + position.profit(price))
+    estimated_balance = balance + position.profit(price) if price && !stale
     @alert_notifier.check(price: price, balance: estimated_balance) { |message| enqueue_alert(message) }
   end
 

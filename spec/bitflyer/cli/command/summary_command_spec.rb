@@ -554,6 +554,28 @@ describe SummaryCommand do
       expect(notifier).to have_received(:check).with(price: nil, balance: nil)
     end
 
+    {
+      'an API rejection' => -> { { 'status' => -1 } },
+      'a communication error' => -> { raise IOError, 'Collateral request failed' }
+    }.each do |description, failed_collateral|
+      it "continues price alerts and resumes balance alerts after #{description}" do
+        expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
+        command = described_class.new(notify_webhook: 'https://example.com/hook')
+        allow(private_client).to receive(:collateral).and_invoke(
+          -> { { 'collateral' => 50_000 } }, failed_collateral, -> { { 'collateral' => 48_000 } }
+        )
+        allow(command).to receive(:warn)
+        allow(command).to receive(:fresh_price).and_return(1_000_000.0, 900_000.0, 900_000.0)
+        allow(command).to receive(:sleep).with(5).and_invoke(->(_) {}, ->(_) {}, ->(_) {}, ->(_) { raise Interrupt })
+
+        expect(notifier).to receive(:check).with(price: 1_000_000.0, balance: 50_000.to_d).ordered
+        expect(notifier).to receive(:check).with(price: 900_000.0, balance: nil).ordered
+        expect(notifier).to receive(:check).with(price: 900_000.0, balance: 38_000.to_d).ordered
+
+        expect { command.send(:poll_account) }.to raise_error(Interrupt)
+      end
+    end
+
     it 'evaluates alerts on each scheduled account refresh, not on every 0.1s frame' do
       expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
       command = described_class.new(notify_webhook: 'https://example.com/hook')
