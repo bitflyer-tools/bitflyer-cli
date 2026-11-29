@@ -20,6 +20,13 @@ module Bitflyer
         true
       end
 
+      def initialize(args = [], local_options = {}, config = {})
+        if config[:current_command]&.name == 'executions' && local_options.is_a?(Array)
+          validate_execution_options(local_options, config.fetch(:command_options))
+        end
+        super
+      end
+
       desc 'cancel_all', 'cancel all of orders'
       def cancel_all
         CancelAllCommand.new.run
@@ -40,11 +47,13 @@ module Bitflyer
       end
 
       desc 'executions', 'show recent account executions for FX_BTC_JPY'
-      method_option :child_order_id, type: :string, desc: 'Child order ID from open_orders'
-      method_option :child_order_acceptance_id, type: :string, desc: 'Child order acceptance ID from TWAP output'
+      method_option :child_order_id, type: :string, lazy_default: '',
+                                     desc: 'Child order ID from open_orders'
+      method_option :child_order_acceptance_id, type: :string, lazy_default: '',
+                                                desc: 'Child order acceptance ID from TWAP output'
       method_option :all, type: :boolean, default: false,
                           desc: 'Page through the full execution history instead of the latest page'
-      method_option :export, type: :string, banner: 'PATH',
+      method_option :export, type: :string, lazy_default: '', banner: 'PATH',
                              desc: 'Write executions as CSV to PATH instead of printing a table'
       def executions
         ExecutionsCommand.new.run(child_order_id: options[:child_order_id],
@@ -96,6 +105,35 @@ module Bitflyer
       desc 'summary', 'show current balance information'
       def summary
         SummaryCommand.new.run
+      end
+
+      private
+
+      def validate_execution_options(arguments, command_options)
+        arguments.take_while { |argument| argument != '--' }.each_with_index do |argument, index|
+          name = (argument[Thor::Options::EQ_RE, 1] || argument[Thor::Options::LONG_RE, 1])
+                 .to_s.tr('_', '-').sub(/\A--(?:no|skip)-/, '--')
+          next unless %w[--child-order-id --child-order-acceptance-id --export].include?(name)
+
+          validate_execution_option(name, argument, arguments[index + 1], command_options)
+        end
+      end
+
+      def validate_execution_option(name, argument, following, command_options)
+        tokens = [argument]
+        tokens << following if !Thor::Options::EQ_RE.match?(argument) && execution_value_token?(following)
+        key = name.delete_prefix('--').tr('-', '_')
+
+        # Parse each occurrence before Thor can overwrite it with a later value.
+        value = Thor::Options.new(command_options).parse(tokens)[key]
+        raise Thor::MalformattedArgumentError, "No value provided for option '#{name}'" if value.nil? || value.empty?
+      end
+
+      def execution_value_token?(token)
+        return false if token.nil? || token == '--'
+
+        [Thor::Options::LONG_RE, Thor::Options::SHORT_RE, Thor::Options::EQ_RE,
+         Thor::Options::SHORT_NUM, Thor::Options::SHORT_SQ_RE].none? { |pattern| pattern.match?(token) }
       end
     end
   end
