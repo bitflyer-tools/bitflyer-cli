@@ -51,3 +51,11 @@ Open a pull request against `bitflyer-tools/bitflyer-cli` with a Conventional
 Commit title, such as `docs: clarify installation instructions`. Describe what
 changed, why, and which checks you ran. Follow the
 [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Releasing
+
+Prepare the gem version, refresh both project lockfiles, and add the matching
+version section to `CHANGELOG.md` in a release preparation pull request.
+After merging, push a tag of the form `vMAJOR.MINOR.PATCH` on the release commit.
+The workflow checks that the tag matches the gem version, copies the changelog
+section to the run summary, and publishes the gem to RubyGems.org.
