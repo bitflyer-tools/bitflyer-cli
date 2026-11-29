@@ -20,11 +20,6 @@ module Bitflyer
         @balance_side = nil
       end
 
-      def check(price:, balance:, &enqueue)
-        check_price(price, &enqueue)
-        check_balance(balance, &enqueue)
-      end
-
       def deliver(message)
         uri = @webhook_uri
         request = Net::HTTP::Post.new(uri, 'Content-Type' => 'application/json')
@@ -34,17 +29,6 @@ module Bitflyer
         warn "Failed to send alert webhook: HTTP #{status}" unless status.between?(200, 299)
       rescue *PersistentHTTPClient::COMMUNICATION_ERRORS, Zlib::Error => e
         warn "Failed to send alert webhook: #{e.class}"
-      end
-
-      private
-
-      def parse_webhook_url(url)
-        uri = URI.parse(url)
-        return uri if uri.is_a?(URI::HTTP) && !uri.hostname.to_s.empty? && uri.port.between?(1, 65_535)
-
-        raise InvalidWebhookURL
-      rescue URI::Error
-        raise InvalidWebhookURL
       end
 
       def check_price(price)
@@ -61,6 +45,17 @@ module Bitflyer
         side = balance >= @alert_balance ? :above : :below
         yield("Balance alert: #{balance} dropped below #{@alert_balance}") if @balance_side == :above && side == :below
         @balance_side = side
+      end
+
+      private
+
+      def parse_webhook_url(url)
+        uri = URI.parse(url)
+        return uri if uri.is_a?(URI::HTTP) && !uri.hostname.to_s.empty? && uri.port.between?(1, 65_535)
+
+        raise InvalidWebhookURL
+      rescue URI::Error
+        raise InvalidWebhookURL
       end
     end
   end

@@ -525,7 +525,7 @@ describe SummaryCommand do
   end
 
   context 'with alert options configured' do
-    let(:notifier) { instance_double(Bitflyer::Cli::AlertNotifier, check: nil) }
+    let(:notifier) { instance_double(Bitflyer::Cli::AlertNotifier, check_price: nil, check_balance: nil) }
 
     it 'builds an AlertNotifier from the webhook and threshold options' do
       expect(Bitflyer::Cli::AlertNotifier).to receive(:new)
@@ -535,30 +535,30 @@ describe SummaryCommand do
       described_class.new(notify_webhook: 'https://example.com/hook', alert_price: 1_000_000, alert_balance: 40_000)
     end
 
-    it 'feeds the live price and the estimated balance to the notifier' do
+    it 'uses the live price to compute the balance passed to the notifier' do
       expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
       command = described_class.new(notify_webhook: 'https://example.com/hook')
       command.instance_variable_set(:@execution, [1_010_000.0, command.send(:monotonic_time)])
 
-      command.send(:evaluate_alerts)
+      command.send(:evaluate_balance_alert)
 
-      expect(notifier).to have_received(:check).with(price: 1_010_000.0, balance: 51_000.to_d)
+      expect(notifier).to have_received(:check_balance).with(51_000.to_d)
     end
 
-    it 'passes a nil price and balance before any execution has arrived' do
+    it 'passes a nil balance before any execution has arrived' do
       expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
       command = described_class.new(notify_webhook: 'https://example.com/hook')
 
-      command.send(:evaluate_alerts)
+      command.send(:evaluate_balance_alert)
 
-      expect(notifier).to have_received(:check).with(price: nil, balance: nil)
+      expect(notifier).to have_received(:check_balance).with(nil)
     end
 
     {
       'an API rejection' => -> { { 'status' => -1 } },
       'a communication error' => -> { raise IOError, 'Collateral request failed' }
     }.each do |description, failed_collateral|
-      it "continues price alerts and resumes balance alerts after #{description}" do
+      it "pauses and resumes balance alerts after #{description}" do
         expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
         command = described_class.new(notify_webhook: 'https://example.com/hook')
         allow(private_client).to receive(:collateral).and_invoke(
@@ -568,15 +568,15 @@ describe SummaryCommand do
         allow(command).to receive(:fresh_price).and_return(1_000_000.0, 900_000.0, 900_000.0)
         allow(command).to receive(:sleep).with(5).and_invoke(->(_) {}, ->(_) {}, ->(_) {}, ->(_) { raise Interrupt })
 
-        expect(notifier).to receive(:check).with(price: 1_000_000.0, balance: 50_000.to_d).ordered
-        expect(notifier).to receive(:check).with(price: 900_000.0, balance: nil).ordered
-        expect(notifier).to receive(:check).with(price: 900_000.0, balance: 38_000.to_d).ordered
+        expect(notifier).to receive(:check_balance).with(50_000.to_d).ordered
+        expect(notifier).to receive(:check_balance).with(nil).ordered
+        expect(notifier).to receive(:check_balance).with(38_000.to_d).ordered
 
         expect { command.send(:poll_account) }.to raise_error(Interrupt)
       end
     end
 
-    it 'evaluates alerts on each scheduled account refresh, not on every 0.1s frame' do
+    it 'evaluates balance alerts once per account refresh' do
       expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
       command = described_class.new(notify_webhook: 'https://example.com/hook')
       opening_executions << [{ 'price' => 1_010_000 }]
@@ -595,8 +595,31 @@ describe SummaryCommand do
 
       capture_stdout { command.run }
 
-      expect(notifier).to have_received(:check).with(price: 1_010_000.0, balance: 51_000.to_d).once
+      expect(notifier).to have_received(:check_balance).with(51_000.to_d).once
     end
+  end
+
+  it 'delivers both price crossings from a batch before the next account refresh' do
+    options = { webhook_url: 'https://example.com/hook', alert_price: 1_010_000 }
+    notifier = Bitflyer::Cli::AlertNotifier.new(**options)
+    allow(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
+    command = described_class.new(notify_webhook: options[:webhook_url], alert_price: options[:alert_price])
+    opening_executions << [
+      { 'price' => 1_000_000 }, { 'price' => 1_020_000 }, { 'price' => 'invalid' }, { 'price' => 1_005_000 }
+    ]
+    notifications = Queue.new
+    allow(notifier).to receive(:deliver) { |message| notifications << message }
+    allow(command).to receive(:render) do
+      Timeout.timeout(5) do
+        expect(notifications.pop).to eq('Price alert: 1020000.0 crossed 1010000')
+        expect(notifications.pop).to eq('Price alert: 1005000.0 crossed 1010000')
+      end
+      raise Interrupt
+    end
+
+    capture_stdout { command.run }
+
+    expect(private_client).to have_received(:collateral).once
   end
 
   it 'refreshes the balance during a blocked webhook request and delivers the next alert after invalid gzip' do
@@ -606,7 +629,7 @@ describe SummaryCommand do
     opening_executions << [{ 'price' => 1_000_000 }]
     allow(command).to receive(:start_feed).and_wrap_original { |start| start.call.tap(&:join) }
     allow(private_client).to receive(:collateral).and_return(
-      { 'collateral' => 50_000 }, { 'collateral' => 50_000 }, { 'collateral' => 40_000 }
+      { 'collateral' => 50_000 }, { 'collateral' => 40_000 }
     )
 
     poll_waiting = Queue.new
@@ -639,11 +662,9 @@ describe SummaryCommand do
         poll_tick << true
         poll_waiting.pop
         executions_callback.last.call([{ 'price' => 1_010_000 }])
-        poll_tick << true
         price_alert, delivery_worker = requests.pop
         expect(price_alert).to start_with('Price alert:')
 
-        poll_waiting.pop
         poll_tick << true
         poll_waiting.pop
         expect(requests).to be_empty
@@ -667,7 +688,7 @@ describe SummaryCommand do
     it 'does not build an alert notifier or evaluate alerts' do
       expect(Bitflyer::Cli::AlertNotifier).not_to receive(:new)
 
-      described_class.new.send(:evaluate_alerts)
+      described_class.new.send(:evaluate_balance_alert)
     end
   end
 

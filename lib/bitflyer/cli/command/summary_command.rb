@@ -36,8 +36,8 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
       stdout.print "\e[?25l"
       @execution = nil
       @feed = nil
-      feed_worker = start_feed
       alert_worker = start_alert_delivery if @alert_notifier
+      feed_worker = start_feed
       poller = Thread.new { poll_account }
     end
 
@@ -72,10 +72,15 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
 
   def subscribe_to_feed(feed)
     feed.disconnected = ->(_error) { @execution = nil }
-    feed.executions_fx_btc_jpy = lambda { |message|
-      price = Float(message.last&.[]('price'), exception: false)
-      @execution = [price, monotonic_time] if price&.finite? && price.positive?
-    }
+    feed.executions_fx_btc_jpy = ->(message) { message.each { |execution| record_execution(execution) } }
+  end
+
+  def record_execution(execution)
+    price = Float(execution&.[]('price'), exception: false)
+    return unless price&.finite? && price.positive?
+
+    @execution = [price, monotonic_time]
+    @alert_notifier&.check_price(price) { |message| enqueue_alert(message) }
   end
 
   def stop_workers(feed_worker, poller)
@@ -135,7 +140,7 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
     loop do
       sleep 5
       refresh_balance
-      evaluate_alerts
+      evaluate_balance_alert
     end
   end
 
@@ -168,13 +173,13 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
     warn 'Failed to queue alert webhook: delivery queue is full'
   end
 
-  def evaluate_alerts
+  def evaluate_balance_alert
     return unless @alert_notifier
 
     position, balance, stale = @account_snapshot
     price = fresh_price
     estimated_balance = balance + position.profit(price) if price && !stale
-    @alert_notifier.check(price: price, balance: estimated_balance) { |message| enqueue_alert(message) }
+    @alert_notifier.check_balance(estimated_balance) { |message| enqueue_alert(message) }
   end
 
   def update_balance

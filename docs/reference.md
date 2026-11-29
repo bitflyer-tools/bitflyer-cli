@@ -14,7 +14,8 @@ All market and account operations use the BTC-CFD/JPY product
 
 `--notify-webhook` posts a JSON body with `text` and `content` fields, compatible
 with Slack and Discord incoming webhooks. The URL must use HTTP or HTTPS.
-`--alert-price` fires once per crossing in either direction.
+`--alert-price` checks each execution in the live price feed and fires once per
+crossing in either direction.
 `--alert-balance` fires when the balance drops below the threshold.
 If an account refresh fails, balance alerts pause until the next successful
 refresh. Price alerts continue to use fresh execution prices.

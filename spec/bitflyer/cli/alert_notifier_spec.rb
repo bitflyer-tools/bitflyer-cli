@@ -10,7 +10,8 @@ describe Bitflyer::Cli::AlertNotifier do
   end
 
   def check_alerts(price:, balance:)
-    notifier.check(price: price, balance: balance) { |message| notifier.deliver(message) }
+    notifier.check_price(price) { |message| notifier.deliver(message) }
+    notifier.check_balance(balance) { |message| notifier.deliver(message) }
   end
 
   describe '#check with an alert price' do
