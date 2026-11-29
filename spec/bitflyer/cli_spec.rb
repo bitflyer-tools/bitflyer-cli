@@ -77,6 +77,31 @@ describe Bitflyer::Cli::Runner do
       .with(child_order_id: 'JOR-order', child_order_acceptance_id: nil, all: true, export: 'executions.csv')
   end
 
+  %w[--export --child-order-id --child-order-acceptance-id].each do |option|
+    valid = "#{option}=value"
+    [
+      [option], [option, '--all'], [option, '--'], [option, '--', 'value'], [option, ''], ["#{option}="],
+      [option, valid], [valid, option], ["#{option}=", valid], [option, '', valid],
+      ["#{option}\n", valid], ["#{option}=\n", valid]
+    ].each do |args|
+      it "rejects #{args.inspect} before starting the executions command" do
+        expect(ExecutionsCommand).not_to receive(:new)
+
+        expect do
+          expect { start('executions', *args) }.to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
+        end.to output(/No value provided for option '#{option}'/).to_stderr
+      end
+    end
+  end
+
+  it 'passes the last explicit value for a repeated executions option' do
+    allow(ExecutionsCommand).to receive(:new).and_return(command)
+    start('executions', '--export=executions.csv', "--export=export\n")
+
+    expect(command).to have_received(:run)
+      .with(child_order_id: nil, child_order_acceptance_id: nil, all: false, export: 'export')
+  end
+
   it 'passes options to order_by_twap' do
     allow(OrderByTWAPCommand).to receive(:new).and_return(command)
     allow(command).to receive(:run).and_return(accepted: 3, rejected: 0, unverified: 0, unattempted: 0)
