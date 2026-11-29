@@ -12,8 +12,13 @@ invocation to a class in [`lib/bitflyer/cli/command/`](../lib/bitflyer/cli/comma
   [`Authorization`](../lib/bitflyer/cli/authorization.rb) reads the API key
   and secret from the environment for the private client.
 - [`OrderByBestCommand`](../lib/bitflyer/cli/command/order_by_best_command.rb)
-  shows the HTTP flow. It reads the ticker through the public client and
-  submits a limit order through the private client.
+  uses [`PersistentHTTPClient`](../lib/bitflyer/cli/persistent_http_client.rb)
+  to fetch the ticker and submit a limit order over the same HTTPS session.
+  The ticker GET is unsigned, and the order POST is signed.
+- [`IFDOCOByRangeCommand`](../lib/bitflyer/cli/command/ifdoco_by_range_command.rb)
+  uses the same flow for live IFDOCO orders, with a signed parent-order POST.
+  With `--dry-run`, it uses the standalone public client to fetch only the
+  unsigned ticker and prints the preview without submitting an order.
 - [`SummaryCommand`](../lib/bitflyer/cli/command/summary_command.rb) combines
   execution prices from [`Bitflyer::Cli::RealtimeClient`](../lib/bitflyer/cli/realtime_client.rb)
   with positions and collateral from the private HTTP client to render the
