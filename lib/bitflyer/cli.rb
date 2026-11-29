@@ -47,12 +47,10 @@ module Bitflyer
       end
 
       desc 'executions', 'show recent account executions for FX_BTC_JPY'
-      method_option :child_order_id, type: :string, lazy_default: '',
-                                     desc: 'Child order ID from open_orders'
+      method_option :child_order_id, type: :string, lazy_default: '', desc: 'Child order ID from open_orders'
       method_option :child_order_acceptance_id, type: :string, lazy_default: '',
                                                 desc: 'Child order acceptance ID from TWAP output'
-      method_option :all, type: :boolean, default: false,
-                          desc: 'Page through the full execution history instead of the latest page'
+      method_option :all, type: :boolean, default: false, desc: 'Page through the full execution history'
       method_option :export, type: :string, lazy_default: '', banner: 'PATH',
                              desc: 'Write executions as CSV to PATH instead of printing a table'
       def executions
