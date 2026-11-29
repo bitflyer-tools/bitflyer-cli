@@ -622,6 +622,30 @@ describe SummaryCommand do
     expect(private_client).to have_received(:collateral).once
   end
 
+  it 'warns when an HTTPS proxy rejects a webhook and delivers the next alert' do
+    command = described_class.new(notify_webhook: 'https://example.com/hook', alert_price: 1_010_000)
+    allow(command).to receive(:start_feed).and_wrap_original { |start| start.call.tap(&:join) }
+    opening_executions << [{ 'price' => 1_000_000 }, { 'price' => 1_020_000 }, { 'price' => 1_005_000 }]
+
+    proxy_response = Net::HTTPProxyAuthenticationRequired.new('1.1', '407', 'Proxy Authentication Required')
+    requests = Queue.new
+    http = instance_double(Net::HTTP)
+    allow(http).to receive(:request) do |request|
+      requests << JSON.parse(request.body).fetch('text')
+      instance_double(Net::HTTPOK, code: '200')
+    end
+    allow(Net::HTTP).to receive(:start).with('example.com', 443, use_ssl: true).and_invoke(
+      ->(*) { proxy_response.value }, ->(*, &send_request) { send_request.call(http) }
+    )
+    allow(command).to receive(:render) do
+      expect(Timeout.timeout(5) { requests.pop }).to eq('Price alert: 1005000.0 crossed 1010000')
+      raise Interrupt
+    end
+
+    expect { capture_stdout { command.run } }
+      .to output("Failed to send alert webhook: Net::HTTPClientException\n").to_stderr
+  end
+
   it 'refreshes the balance during a blocked webhook request and delivers the next alert after invalid gzip' do
     command = described_class.new(
       notify_webhook: 'https://example.com/hook', alert_price: 1_010_000, alert_balance: 45_000

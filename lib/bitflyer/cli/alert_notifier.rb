@@ -27,7 +27,7 @@ module Bitflyer
         response = Net::HTTP.start(uri.hostname, uri.port, use_ssl: uri.scheme == 'https') { |http| http.request(request) }
         status = response.code.to_i
         warn "Failed to send alert webhook: HTTP #{status}" unless status.between?(200, 299)
-      rescue *PersistentHTTPClient::COMMUNICATION_ERRORS, Zlib::Error => e
+      rescue *PersistentHTTPClient::COMMUNICATION_ERRORS, Net::HTTPClientException, Zlib::Error => e
         warn "Failed to send alert webhook: #{e.class}"
       end
 
