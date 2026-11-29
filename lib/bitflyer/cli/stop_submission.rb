@@ -8,6 +8,7 @@ require 'bitflyer/cli/durable_file'
 require 'bitflyer/cli/order_rejected'
 require 'bitflyer/cli/parent_order_lookup'
 require 'bitflyer/cli/persistent_http_client'
+require 'bitflyer/cli/stop_submission_record'
 require 'bitflyer/cli/submission_state_directory'
 require 'bitflyer/cli/terminal_text'
 
@@ -16,8 +17,7 @@ module Bitflyer
     class StopSubmission
       class Unverified < StandardError; end
 
-      UNVERIFIED = 'unverified'
-      COMPLETED_PREFIX = 'completed:'
+      UNVERIFIED = StopSubmissionRecord::UNVERIFIED
       LOCK_COUNT = 64
       HISTORY_REQUEST_LIMIT = 10
       TERMINAL_STATES = %w[CANCELED EXPIRED REJECTED COMPLETED].freeze
@@ -35,6 +35,7 @@ module Bitflyer
       def initialize(api_key, stop)
         key = Digest::SHA256.hexdigest([api_key, *stop.values_at(*IDENTITY_FIELDS)].to_json)
         directory = self.class.state_directory
+        @parameters = stop.values_at(:trigger_price, :size)
         @path = File.join(directory, key)
         @lock_path = File.join(directory, "slot-#{key.to_i(16) % LOCK_COUNT}.lock")
       end
@@ -45,20 +46,22 @@ module Bitflyer
 
       def pending
         value = File.read(@path, mode: File::RDONLY | File::NOFOLLOW)
-        value.strip.empty? ? UNVERIFIED : value
+        StopSubmissionRecord.parse(value)
       rescue Errno::ENOENT
         nil
       end
 
-      def reconcile(acceptance_id, lookup)
+      def reconcile(pending, lookup)
+        acceptance_id, parameters, completed = pending
         return [acceptance_id, nil] if acceptance_id == UNVERIFIED
-        if acceptance_id.start_with?(COMPLETED_PREFIX)
-          return [acceptance_id.delete_prefix(COMPLETED_PREFIX), 'COMPLETED']
+
+        state = completed ? 'COMPLETED' : terminal_state(acceptance_id, lookup)
+        if state == 'COMPLETED'
+          record("#{StopSubmissionRecord::COMPLETED_PREFIX}#{acceptance_id}", parameters) unless completed
+          return completed_stop(acceptance_id, parameters)
         end
 
-        state = terminal_state(acceptance_id, lookup)
-        record("#{COMPLETED_PREFIX}#{acceptance_id}") if state == 'COMPLETED'
-        clear if state && state != 'COMPLETED'
+        clear if state
         [acceptance_id, state]
       end
 
@@ -73,6 +76,15 @@ module Bitflyer
       end
 
       private
+
+      def completed_stop(acceptance_id, parameters)
+        unless parameters
+          id = TerminalText.escape(acceptance_id)
+          raise_unverified("Completed stop order (#{id}) has unknown parameters and requires reconciliation.")
+        end
+
+        [acceptance_id, 'COMPLETED'] if parameters == @parameters
+      end
 
       def terminal_state(pending, lookup)
         matches_pending = ->(entry) { entry[ACCEPTANCE_ID] == pending }
@@ -107,8 +119,8 @@ module Bitflyer
         raise_unverified('Could not verify stop order acceptance due to a communication error.')
       end
 
-      def record(value)
-        DurableFile.replace(@path, value)
+      def record(status, parameters = @parameters)
+        DurableFile.replace(@path, JSON.generate(status: status, parameters: parameters))
       end
 
       def record_response(response, acceptance_key)

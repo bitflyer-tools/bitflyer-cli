@@ -86,13 +86,13 @@ class StopByRangeCommand
     Bitflyer::Cli::ActiveStopLookup.new(http_private_client, parent_order_lookup).find(stop)
   rescue *Bitflyer::Cli::PersistentHTTPClient::COMMUNICATION_ERRORS => e
     message = "Failed to look up active parent orders: #{e.message}."
-    submission.raise_unverified(message) if pending == Bitflyer::Cli::StopSubmission::UNVERIFIED
+    submission.raise_unverified(message) if pending&.first == Bitflyer::Cli::StopSubmission::UNVERIFIED
     raise LookupFailed, message
   end
 
   def pending_stop?(submission, pending, description)
     id, state = submission.reconcile(pending, parent_order_lookup)
-    return false if state && state != 'COMPLETED'
+    return false if !id || (state && state != 'COMPLETED')
 
     if id == Bitflyer::Cli::StopSubmission::UNVERIFIED
       submission.raise_unverified("Stop order #{description} is unverified and awaiting confirmation.")
