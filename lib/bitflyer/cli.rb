@@ -16,9 +16,7 @@ require 'bitflyer/cli/version'
 module Bitflyer
   module Cli
     class Runner < Thor
-      def self.exit_on_failure?
-        true
-      end
+      def self.exit_on_failure? = true
 
       def initialize(args = [], local_options = {}, config = {})
         if config[:current_command]&.name == 'executions' && local_options.is_a?(Array)
@@ -27,7 +25,9 @@ module Bitflyer
         super
       end
 
-      desc 'cancel_all', 'cancel all of orders'
+      desc 'cancel_all', 'request cancellation of all child orders for FX_BTC_JPY'
+      long_desc 'Request cancellation of all child orders for FX_BTC_JPY. ' \
+                'To cancel a parent strategy, use bitflyer cancel_order parent ID --confirm-parent.'
       def cancel_all
         CancelAllCommand.new.run
       end
