@@ -233,8 +233,10 @@ bitflyer executions --child-order-acceptance-id JRF20150707-050237-639234
 Add `--all` to page backward through the entire execution history instead of
 just the latest 100 fills, and `--export PATH` to write the result as CSV
 (with a header row, in the same column order as the table) instead of
-printing a table. Combine both to export the full history, for example for
-bookkeeping or Japan's annual report of realized gains on margin FX trading:
+printing a table. The export creates an owner-only file and replaces any
+existing destination after the CSV is complete. Combine both to export the full
+history, for example for bookkeeping or Japan's annual report of realized
+gains on margin FX trading:
 
 ```sh
 bitflyer executions --all --export executions.csv
