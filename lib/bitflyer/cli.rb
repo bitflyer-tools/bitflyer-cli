@@ -16,13 +16,12 @@ require 'bitflyer/cli/version'
 module Bitflyer
   module Cli
     class Runner < Thor
-      def self.exit_on_failure?
-        true
-      end
+      def self.exit_on_failure? = true
 
       def initialize(args = [], local_options = {}, config = {})
-        validate_execution_options(local_options, config.fetch(:command_options)) if
-          config[:current_command]&.name == 'executions' && local_options.is_a?(Array)
+        if config[:current_command]&.name == 'executions' && local_options.is_a?(Array)
+          validate_execution_options(local_options, config.fetch(:command_options))
+        end
         super
       end
 
