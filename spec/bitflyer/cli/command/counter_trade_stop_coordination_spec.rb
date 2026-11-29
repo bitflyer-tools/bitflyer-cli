@@ -26,6 +26,43 @@ describe 'Coordinating protective stops with counter trades', :stop_state do
     CounterTradeCommand.new.run
   end
 
+  context 'with malformed standalone parent order details' do
+    let(:stop_leg) { { 'product_code' => 'FX_BTC_JPY', 'condition_type' => 'STOP' } }
+
+    before do
+      stub_responses(private_client, parent_orders: [{ 'parent_order_id' => 'JCO-stop' }],
+                                     parent_order: { 'order_method' => 'SIMPLE', 'parameters' => [leg] })
+    end
+
+    shared_examples 'a failed parent order lookup' do
+      { run_stop: StopByRangeCommand::LookupFailed, run_counter_trade: Thor::Error }.each do |command, error|
+        it "blocks #{command} before submitting an order" do
+          expect { public_send(command) }.to raise_error(error, /Failed to look up parent order JCO-stop/)
+          expect(private_client).not_to have_received(:send_child_order)
+          expect(private_client).not_to have_received(:send_parent_order)
+        end
+      end
+    end
+
+    context 'when the only leg is null' do
+      let(:leg) { nil }
+
+      include_examples 'a failed parent order lookup'
+    end
+
+    context 'when the stop leg has no side' do
+      let(:leg) { stop_leg }
+
+      include_examples 'a failed parent order lookup'
+    end
+
+    context 'when the stop leg has an unknown side' do
+      let(:leg) { stop_leg.merge('side' => 'UNKNOWN') }
+
+      include_examples 'a failed parent order lookup'
+    end
+  end
+
   context 'with ten pages of active parent orders' do
     let(:last_page) { parent_order_page(100) }
 
