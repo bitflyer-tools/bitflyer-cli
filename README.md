@@ -230,9 +230,10 @@ bookkeeping or Japan's annual report of realized gains on margin FX trading:
 bitflyer executions --all --export executions.csv
 ```
 
-An empty page prints `No executions found.` A failed lookup, including
-exceeding the pagination request limit, prints an error to stderr and exits
-unsuccessfully.
+An empty result prints `No executions found.` in table mode. With `--export`,
+it creates or replaces the CSV with only the header row. A failed lookup,
+including exceeding the pagination request limit, prints an error to stderr,
+exits unsuccessfully, and leaves the export destination untouched.
 
 ## Troubleshooting
 
