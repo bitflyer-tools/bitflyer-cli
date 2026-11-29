@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'csv'
+require 'tempfile'
 require 'bitflyer/cli/before_pagination'
 require 'bitflyer/cli/has_http_client'
 require 'bitflyer/cli/persistent_http_client'
@@ -42,9 +43,12 @@ class ExecutionsCommand
   end
 
   def export_csv(executions, path)
-    CSV.open(path, 'w') do |csv|
+    Tempfile.create('executions-', File.dirname(path)) do |file|
+      csv = CSV.new(file)
       csv << CSV_HEADER
       executions.each { |execution| csv << execution.values_at(*FIELDS) }
+      file.close
+      File.rename(file.path, path)
     end
     puts "Exported #{executions.size} execution#{'s' unless executions.size == 1} to #{path}."
   end
