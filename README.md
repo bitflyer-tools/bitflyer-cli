@@ -149,6 +149,9 @@ legs, so the check also covers conditional exits awaiting activation. An
 unverifiable lookup blocks the trade. The command prints the parent order ID
 when available so you can resolve the order before retrying.
 
+After checking for stops, the command reads net exposure again and aborts if it
+has changed.
+
 An unverified local stop submission also blocks the offset and the CLI prints
 the record path. Stop records do not store the account or side separately from
 their hashed filename, so any unverified record in the shared stop state
