@@ -48,7 +48,7 @@ module Bitflyer
           return match if match || before.nil?
         end
       rescue BeforePagination::InvalidPage
-        raise LookupFailed, 'Could not paginate active parent orders.'
+        raise LookupFailed, "Could not paginate #{state.downcase} parent orders."
       end
 
       def parent_orders(state, before)
