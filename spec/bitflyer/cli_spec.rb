@@ -72,7 +72,8 @@ describe Bitflyer::Cli::Runner do
     valid = "#{option}=value"
     [
       [option], [option, '--all'], [option, '--'], [option, '--', 'value'], [option, ''], ["#{option}="],
-      [option, valid], [valid, option], ["#{option}=", valid], [option, '', valid]
+      [option, valid], [valid, option], ["#{option}=", valid], [option, '', valid],
+      ["#{option}\n", valid], ["#{option}=\n", valid]
     ].each do |args|
       it "rejects #{args.inspect} before starting the executions command" do
         expect(ExecutionsCommand).not_to receive(:new)
@@ -86,7 +87,7 @@ describe Bitflyer::Cli::Runner do
 
   it 'passes the last explicit value for a repeated executions option' do
     allow(ExecutionsCommand).to receive(:new).and_return(command)
-    start('executions', '--export=executions.csv', '--export=export')
+    start('executions', '--export=executions.csv', "--export=export\n")
 
     expect(command).to have_received(:run)
       .with(child_order_id: nil, child_order_acceptance_id: nil, all: false, export: 'export')

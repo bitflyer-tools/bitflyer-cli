@@ -406,7 +406,7 @@ describe 'bitflyer executable', :stop_state, :counter_trade_state do
       .with(product_code: 'FX_BTC_JPY', count: 100, child_order_acceptance_id: 'JRF-accepted').once
   end
 
-  it 'leaves an existing export file untouched after a missing path followed by a valid path' do
+  it 'leaves an existing export file untouched when a valueless switch with a newline precedes a valid path' do
     client = stub_persistent_client
     expect(client).not_to receive(:executions)
 
@@ -415,7 +415,7 @@ describe 'bitflyer executable', :stop_state, :counter_trade_state do
         File.write('export', 'existing content')
 
         expect do
-          expect { run_cli('executions', '--export', '--export=export') }
+          expect { run_cli('executions', "--export\n", '--export=export') }
             .to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
         end.to output("No value provided for option '--export'\n").to_stderr
         expect(File.read('export')).to eq('existing content')

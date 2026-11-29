@@ -20,9 +20,6 @@ module Bitflyer
         true
       end
 
-      EXECUTION_OPTIONS = %w[--child-order-id --child-order-acceptance-id --export].freeze
-      private_constant :EXECUTION_OPTIONS
-
       def initialize(args = [], local_options = {}, config = {})
         if config[:current_command]&.name == 'executions' && local_options.is_a?(Array)
           validate_execution_options(local_options, config.fetch(:command_options))
@@ -114,8 +111,9 @@ module Bitflyer
 
       def validate_execution_options(arguments, command_options)
         arguments.take_while { |argument| argument != '--' }.each_with_index do |argument, index|
-          name = argument.split('=', 2).first.to_s.tr('_', '-').sub(/\A--(?:no|skip)-/, '--')
-          next unless EXECUTION_OPTIONS.include?(name)
+          name = (argument[Thor::Options::EQ_RE, 1] || argument[Thor::Options::LONG_RE, 1])
+                 .to_s.tr('_', '-').sub(/\A--(?:no|skip)-/, '--')
+          next unless %w[--child-order-id --child-order-acceptance-id --export].include?(name)
 
           validate_execution_option(name, argument, arguments[index + 1], command_options)
         end
@@ -123,7 +121,7 @@ module Bitflyer
 
       def validate_execution_option(name, argument, following, command_options)
         tokens = [argument]
-        tokens << following if !argument.include?('=') && execution_value_token?(following)
+        tokens << following if !Thor::Options::EQ_RE.match?(argument) && execution_value_token?(following)
         key = name.delete_prefix('--').tr('-', '_')
 
         # Parse each occurrence before Thor can overwrite it with a later value.
