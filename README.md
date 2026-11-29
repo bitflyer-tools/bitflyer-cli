@@ -140,6 +140,12 @@ market. An active standalone stop on the offset side or an unverifiable lookup
 blocks the trade. The command prints the conflicting order ID when available so
 you can resolve the order before retrying.
 
+An unverified local stop submission also blocks the offset and the CLI prints
+the record path. Stop records do not store the account or side separately from
+their hashed filename, so any unverified record in the shared stop state
+directory blocks the offset. Check the stop outcome and current position in
+bitFlyer before removing the unverified record and retrying.
+
 Both `stop_by_range` and `counter_trade` request up to 10 pages of active parent
 orders. If the scan needs another page to determine whether a stop exists, the
 command reports a lookup error and exits with status 1 without submitting an order.
