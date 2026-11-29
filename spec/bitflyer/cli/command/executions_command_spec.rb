@@ -133,14 +133,43 @@ describe ExecutionsCommand do
       end
     end
 
-    it 'does not write a file when no executions are found' do
+    it 'creates a header-only CSV when no executions are found' do
       stub_responses(client, executions: [])
 
       Dir.mktmpdir do |directory|
         path = File.join(directory, 'executions.csv')
 
-        expect { described_class.new.run(export: path) }.to output("No executions found.\n").to_stdout
-        expect(File.exist?(path)).to be false
+        expect { described_class.new.run(export: path) }.to output("Exported 0 executions to #{path}.\n").to_stdout
+        expect(CSV.read(path)).to eq([described_class::CSV_HEADER])
+      end
+    end
+
+    it 'replaces stale rows when the requested child order has no fills' do
+      stub_responses(client, executions: [])
+
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, 'executions.csv')
+        CSV.open(path, 'w') do |csv|
+          csv << described_class::CSV_HEADER
+          csv << ['2025-01-01T00:00:00', 'SELL', '30000', '0.01', '0', 'JOR-order', 'JRF-accepted']
+        end
+
+        expect { described_class.new.run(child_order_id: 'JOR-empty', export: path) }
+          .to output("Exported 0 executions to #{path}.\n").to_stdout
+        expect(CSV.read(path)).to eq([described_class::CSV_HEADER])
+      end
+    end
+
+    it 'preserves the destination when the lookup fails' do
+      allow(client).to receive(:executions).and_raise(Net::ReadTimeout)
+
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, 'executions.csv')
+        original = "previous export\n"
+        File.write(path, original)
+
+        expect { described_class.new.run(export: path) }.to raise_error(described_class::LookupFailed)
+        expect(File.read(path)).to eq(original)
       end
     end
   end
