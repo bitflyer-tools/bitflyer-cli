@@ -53,7 +53,6 @@ class ExecutionsCommand # rubocop:disable Metrics/ClassLength
     destination = File.symlink?(path) ? File.realdirpath(path) : path
     count = Tempfile.create('executions-', File.dirname(destination)) do |file|
       count = write_execution_pages(CSV.new(file), filters)
-      return puts 'No executions found.' if count.zero?
 
       file.close
       File.chmod(export_mode(destination), file.path)

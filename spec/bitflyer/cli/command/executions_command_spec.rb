@@ -185,15 +185,6 @@ describe ExecutionsCommand do
         File.umask(previous_umask)
       end
 
-      it 'preserves the destination when the history is empty' do
-        stub_responses(client, executions: [])
-        File.write(path, 'previous export')
-
-        expect { described_class.new.run(all: true, export: path) }.to output("No executions found.\n").to_stdout
-        expect(File.read(path)).to eq('previous export')
-        expect(Dir.children(directory)).to eq(['executions.csv'])
-      end
-
       {
         'a malformed page' => /Unexpected response/,
         'a stalled cursor' => /Could not paginate/,
@@ -264,30 +255,36 @@ describe ExecutionsCommand do
       end
     end
 
-    it 'creates a header-only CSV when no executions are found' do
-      stub_responses(client, executions: [])
+    { 'a single page' => false, 'the full history' => true }.each do |mode, all|
+      context "when exporting #{mode}" do
+        it 'creates a header-only CSV when no executions are found' do
+          stub_responses(client, executions: [])
 
-      Dir.mktmpdir do |directory|
-        path = File.join(directory, 'executions.csv')
+          Dir.mktmpdir do |directory|
+            path = File.join(directory, 'executions.csv')
 
-        expect { described_class.new.run(export: path) }.to output("Exported 0 executions to #{path}.\n").to_stdout
-        expect(CSV.read(path)).to eq([described_class::CSV_HEADER])
-      end
-    end
-
-    it 'replaces stale rows when the requested child order has no fills' do
-      stub_responses(client, executions: [])
-
-      Dir.mktmpdir do |directory|
-        path = File.join(directory, 'executions.csv')
-        CSV.open(path, 'w') do |csv|
-          csv << described_class::CSV_HEADER
-          csv << ['2025-01-01T00:00:00', 'SELL', '30000', '0.01', '0', 'JOR-order', 'JRF-accepted']
+            expect { described_class.new.run(all: all, export: path) }
+              .to output("Exported 0 executions to #{path}.\n").to_stdout
+            expect(CSV.read(path)).to eq([described_class::CSV_HEADER])
+          end
         end
 
-        expect { described_class.new.run(child_order_id: 'JOR-empty', export: path) }
-          .to output("Exported 0 executions to #{path}.\n").to_stdout
-        expect(CSV.read(path)).to eq([described_class::CSV_HEADER])
+        it 'replaces stale rows when the requested child order has no fills' do
+          stub_responses(client, executions: [])
+
+          Dir.mktmpdir do |directory|
+            path = File.join(directory, 'executions.csv')
+            CSV.open(path, 'w') do |csv|
+              csv << described_class::CSV_HEADER
+              csv << ['2025-01-01T00:00:00', 'SELL', '30000', '0.01', '0', 'JOR-order', 'JRF-accepted']
+            end
+
+            expect { described_class.new.run(all: all, child_order_id: 'JOR-empty', export: path) }
+              .to output("Exported 0 executions to #{path}.\n").to_stdout
+            expect(CSV.read(path)).to eq([described_class::CSV_HEADER])
+            expect(Dir.children(directory)).to eq(['executions.csv'])
+          end
+        end
       end
     end
 
