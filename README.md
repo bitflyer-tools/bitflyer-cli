@@ -13,6 +13,8 @@ This market uses `FX_BTC_JPY` as its API product code.
 ## Features
 
 - Monitor the live execution price, net position, and estimated account balance.
+- Get a Slack/Discord-compatible webhook notification when a watched price or
+  balance threshold is crossed.
 - Review active orders and recent fills, and request order cancellations.
 - Place limit orders at the best price on the order book, schedule TWAP slices,
   and submit range-based stop and IFDOCO orders.
@@ -45,6 +47,15 @@ bitflyer summary
 ```
 
 Press `Ctrl+C` to exit the live display.
+
+Add `--notify-webhook URL` with `--alert-price PRICE` and/or
+`--alert-balance BALANCE` to post a Slack/Discord-compatible webhook
+notification when the live price or the estimated balance crosses that
+value, without needing to keep the terminal in view.
+
+```sh
+bitflyer summary --notify-webhook https://hooks.slack.com/services/... --alert-price 10000000 --alert-balance 50000
+```
 
 See [Getting started](docs/getting-started.md) for a walkthrough of the
 summary display and open orders.
@@ -133,6 +144,12 @@ Before sending an offset, `counter_trade` checks active parent orders for the
 market. An active standalone stop on the offset side or an unverifiable lookup
 blocks the trade. The command prints the conflicting order ID when available so
 you can resolve the order before retrying.
+
+An unverified local stop submission also blocks the offset and the CLI prints
+the record path. Stop records do not store the account or side separately from
+their hashed filename, so any unverified record in the shared stop state
+directory blocks the offset. Check the stop outcome and current position in
+bitFlyer before removing the unverified record and retrying.
 
 Both `stop_by_range` and `counter_trade` request up to 10 pages of active parent
 orders. If the scan needs another page to determine whether a stop exists, the

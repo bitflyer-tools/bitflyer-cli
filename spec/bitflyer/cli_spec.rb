@@ -55,6 +55,15 @@ describe Bitflyer::Cli::Runner do
     expect(command).to have_received(:run).with(no_args)
   end
 
+  it 'passes alert options to summary' do
+    allow(SummaryCommand).to receive(:new).and_return(command)
+    start('summary', '--notify-webhook=https://example.com/hook', '--alert-price=1000000', '--alert-balance=40000')
+    expect(SummaryCommand).to have_received(:new).with(
+      hash_including('notify_webhook' => 'https://example.com/hook', 'alert_price' => 1_000_000, 'alert_balance' => 40_000)
+    )
+    expect(command).to have_received(:run).with(no_args)
+  end
+
   it 'passes options to order_by_best' do
     allow(OrderByBestCommand).to receive(:new).and_return(command)
     start('order_by_best', '-a', '0.01', '-t', 'buy')
@@ -66,6 +75,31 @@ describe Bitflyer::Cli::Runner do
     start('executions', '--child-order-id', 'JOR-order', '--all', '--export', 'executions.csv')
     expect(command).to have_received(:run)
       .with(child_order_id: 'JOR-order', child_order_acceptance_id: nil, all: true, export: 'executions.csv')
+  end
+
+  %w[--export --child-order-id --child-order-acceptance-id].each do |option|
+    valid = "#{option}=value"
+    [
+      [option], [option, '--all'], [option, '--'], [option, '--', 'value'], [option, ''], ["#{option}="],
+      [option, valid], [valid, option], ["#{option}=", valid], [option, '', valid],
+      ["#{option}\n", valid], ["#{option}=\n", valid]
+    ].each do |args|
+      it "rejects #{args.inspect} before starting the executions command" do
+        expect(ExecutionsCommand).not_to receive(:new)
+
+        expect do
+          expect { start('executions', *args) }.to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
+        end.to output(/No value provided for option '#{option}'/).to_stderr
+      end
+    end
+  end
+
+  it 'passes the last explicit value for a repeated executions option' do
+    allow(ExecutionsCommand).to receive(:new).and_return(command)
+    start('executions', '--export=executions.csv', "--export=export\n")
+
+    expect(command).to have_received(:run)
+      .with(child_order_id: nil, child_order_acceptance_id: nil, all: false, export: 'export')
   end
 
   it 'passes options to order_by_twap' do

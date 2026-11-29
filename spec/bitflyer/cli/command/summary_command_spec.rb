@@ -524,6 +524,205 @@ describe SummaryCommand do
     end
   end
 
+  context 'with alert options configured' do
+    let(:notifier) { instance_double(Bitflyer::Cli::AlertNotifier, check_price: nil, check_balance: nil) }
+
+    it 'builds an AlertNotifier from the webhook and threshold options' do
+      expect(Bitflyer::Cli::AlertNotifier).to receive(:new)
+        .with(webhook_url: 'https://example.com/hook', alert_price: 1_000_000, alert_balance: 40_000)
+        .and_return(notifier)
+
+      described_class.new(notify_webhook: 'https://example.com/hook', alert_price: 1_000_000, alert_balance: 40_000)
+    end
+
+    {
+      'an API rejection' => -> { { 'status' => -1 } },
+      'a communication error' => -> { raise IOError, 'Collateral request failed' }
+    }.each do |description, failed_collateral|
+      it "pauses and resumes balance alerts after #{description}" do
+        expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
+        command = described_class.new(notify_webhook: 'https://example.com/hook')
+        allow(private_client).to receive(:collateral).and_invoke(
+          failed_collateral, -> { { 'collateral' => 48_000 } }
+        )
+        allow(command).to receive(:warn)
+        opening_executions << [{ 'price' => 1_000_000 }]
+        fail_refresh = lambda do
+          executions_callback.last.call([{ 'price' => 900_000 }])
+          command.send(:refresh_balance)
+        end
+
+        expect(notifier).to receive(:check_balance).with(50_000).ordered
+        expect(notifier).to receive(:check_balance).with(nil).ordered
+        expect(notifier).to receive(:check_balance).with(38_000).ordered
+
+        capture_stdout { run_iterations(command, fail_refresh, -> { command.send(:refresh_balance) }) }
+      end
+    end
+  end
+
+  it 'alerts when the displayed balance drops below the threshold before the first account refresh' do
+    command = described_class.new(notify_webhook: 'https://example.com/hook', alert_balance: 50_000)
+    opening_executions << [{ 'price' => 1_000_000 }]
+    allow(command).to receive(:enqueue_alert)
+    move_price = ->(price) { executions_callback.last.call([{ 'price' => price }]) }
+
+    output = capture_stdout do
+      run_iterations(command, -> { move_price.call(999_995) }, -> { move_price.call(999_985) }, -> {})
+    end
+
+    expect(private_client).to have_received(:collateral).once
+    _, fractional_loss, whole_loss = output.split("\e[4F\e[0J").drop(1)
+    expect(fractional_loss).to include('Balance:  50,000')
+    expect(whole_loss).to include('Balance:  49,999')
+    expect(command).to have_received(:enqueue_alert).with('Balance alert: 49999 dropped below 50000').once
+    expect(command).to have_received(:enqueue_alert).once
+  end
+
+  it 'delivers both price crossings from a batch before the next account refresh' do
+    options = { webhook_url: 'https://example.com/hook', alert_price: 1_010_000 }
+    notifier = Bitflyer::Cli::AlertNotifier.new(**options)
+    allow(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
+    command = described_class.new(notify_webhook: options[:webhook_url], alert_price: options[:alert_price])
+    opening_executions << [
+      { 'price' => 1_000_000 }, { 'price' => 1_020_000 }, { 'price' => 'invalid' }, { 'price' => 1_005_000 }
+    ]
+    notifications = Queue.new
+    allow(notifier).to receive(:deliver) { |message| notifications << message }
+    allow(command).to receive(:render) do
+      Timeout.timeout(5) do
+        expect(notifications.pop).to eq('Price alert: 1020000.0 crossed 1010000')
+        expect(notifications.pop).to eq('Price alert: 1005000.0 crossed 1010000')
+      end
+      raise Interrupt
+    end
+
+    capture_stdout { command.run }
+
+    expect(private_client).to have_received(:collateral).once
+  end
+
+  it 'warns when an HTTPS proxy rejects a webhook and delivers the next alert' do
+    command = described_class.new(notify_webhook: 'https://example.com/hook', alert_price: 1_010_000)
+    allow(command).to receive(:start_feed).and_wrap_original { |start| start.call.tap(&:join) }
+    opening_executions << [{ 'price' => 1_000_000 }, { 'price' => 1_020_000 }, { 'price' => 1_005_000 }]
+
+    proxy_response = Net::HTTPProxyAuthenticationRequired.new('1.1', '407', 'Proxy Authentication Required')
+    requests = Queue.new
+    http = instance_double(Net::HTTP)
+    allow(http).to receive(:request) do |request|
+      requests << JSON.parse(request.body).fetch('text')
+      instance_double(Net::HTTPOK, code: '200')
+    end
+    allow(Net::HTTP).to receive(:start).with('example.com', 443, use_ssl: true).and_invoke(
+      ->(*) { proxy_response.value }, ->(*, &send_request) { send_request.call(http) }
+    )
+    allow(command).to receive(:render) do
+      expect(Timeout.timeout(5) { requests.pop }).to eq('Price alert: 1005000.0 crossed 1010000')
+      raise Interrupt
+    end
+
+    expect { capture_stdout { command.run } }
+      .to output("Failed to send alert webhook: Net::HTTPClientException\n").to_stderr
+  end
+
+  it 'refreshes the balance during a blocked webhook request and delivers the next alert after invalid gzip' do
+    command = described_class.new(
+      notify_webhook: 'https://example.com/hook', alert_price: 1_010_000, alert_balance: 45_000
+    )
+    opening_executions << [{ 'price' => 1_000_000 }]
+    allow(command).to receive(:start_feed).and_wrap_original { |start| start.call.tap(&:join) }
+    allow(private_client).to receive(:collateral).and_return(
+      { 'collateral' => 50_000 }, { 'collateral' => 40_000 }
+    )
+
+    poll_waiting = Queue.new
+    poll_tick = Queue.new
+    allow(command).to receive(:sleep).with(5) do
+      poll_waiting << true
+      poll_tick.pop
+    end
+
+    requests = Queue.new
+    release_response = Queue.new
+    http = instance_double(Net::HTTP)
+    response = instance_double(Net::HTTPOK, code: '200')
+    allow(Net::HTTP).to receive(:start).with('example.com', 443, use_ssl: true).and_yield(http)
+    allow(http).to receive(:request) do |request|
+      message = JSON.parse(request.body).fetch('text')
+      requests << [message, Thread.current]
+      if message.start_with?('Price alert:')
+        release_response.pop
+        raise Zlib::DataError
+      end
+
+      response
+    end
+
+    delivery_worker = nil
+    allow(command).to receive(:render) do
+      Timeout.timeout(5) do
+        poll_waiting.pop
+        command.send(:redraw, nil, nil)
+        poll_tick << true
+        poll_waiting.pop
+        executions_callback.last.call([{ 'price' => 1_010_000 }])
+        price_alert, delivery_worker = requests.pop
+        expect(price_alert).to start_with('Price alert:')
+
+        poll_tick << true
+        poll_waiting.pop
+        expect(requests).to be_empty
+        command.send(:redraw, nil, nil)
+
+        release_response << true
+        balance_alert, worker = requests.pop
+        expect(balance_alert).to start_with('Balance alert:')
+        expect(worker).to eq(delivery_worker)
+      end
+      raise Interrupt
+    end
+
+    expect do
+      expect(capture_stdout { command.run }).to include('Balance:  41,000')
+    end.to output("Failed to send alert webhook: Zlib::DataError\n").to_stderr
+    expect(delivery_worker).not_to be_alive
+  end
+
+  context 'without any alert options' do
+    it 'does not build an alert notifier or evaluate alerts' do
+      expect(Bitflyer::Cli::AlertNotifier).not_to receive(:new)
+
+      capture_stdout { run_once(described_class.new) }
+    end
+  end
+
+  context 'with an alert threshold but no webhook' do
+    it 'rejects --alert-price without --notify-webhook before any lookup' do
+      expect(private_client).not_to receive(:positions)
+
+      expect { described_class.new(alert_price: 1_000_000) }
+        .to raise_error(Thor::Error, '--alert-price and --alert-balance require --notify-webhook')
+    end
+
+    it 'rejects --alert-balance without --notify-webhook before any lookup' do
+      expect(private_client).not_to receive(:positions)
+
+      expect { described_class.new(alert_balance: 40_000) }
+        .to raise_error(Thor::Error, '--alert-price and --alert-balance require --notify-webhook')
+    end
+  end
+
+  ['', '/hook', 'https:///hook', 'ftp://example.com/hook', 'https://exa mple.com/hook',
+   'https://example.com:65536/hook'].each do |url|
+    it "rejects the invalid webhook URL #{url.inspect} before any lookup" do
+      expect(private_client).not_to receive(:positions)
+
+      expect { described_class.new(notify_webhook: url) }
+        .to raise_error(Thor::Error, '--notify-webhook must be a valid HTTP or HTTPS URL')
+    end
+  end
+
   def run_iterations(command, *changes)
     allow(command).to receive(:start_feed).and_wrap_original { |start| start.call.tap(&:join) }
     allow(Thread).to receive(:new)

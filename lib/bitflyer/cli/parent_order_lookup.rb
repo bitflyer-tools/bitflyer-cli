@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'bitflyer/cli/before_pagination'
+
 module Bitflyer
   module Cli
     class ParentOrderLookup
@@ -41,21 +43,11 @@ module Bitflyer
         loop do
           before_page.call
           orders = parent_orders(state, before)
+          before = BeforePagination.next_cursor(orders, before: before, page_size: PAGE_SIZE)
           match = orders.find(&match_order)
-          return match if match
-          return if orders.size < PAGE_SIZE
-
-          before = next_cursor(orders, before, state)
+          return match if match || before.nil?
         end
-      end
-
-      def next_cursor(orders, before, state)
-        ids = orders.map { |order| order['id'] }
-        if ids.all? { |id| id.is_a?(Integer) && id.positive? }
-          cursor = ids.min
-          return cursor if before.nil? || cursor < before
-        end
-
+      rescue BeforePagination::InvalidPage
         raise LookupFailed, "Could not paginate #{state.downcase} parent orders."
       end
 
