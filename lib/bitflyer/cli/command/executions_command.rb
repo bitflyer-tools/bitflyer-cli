@@ -25,9 +25,9 @@ class ExecutionsCommand # rubocop:disable Metrics/ClassLength
     return export_all_csv(filters, export) if all && export
 
     executions = all ? fetch_all_executions(filters) : fetch_executions(filters)
-    return puts 'No executions found.' if executions.empty?
+    return export_csv(executions, export) if export
 
-    export ? export_csv(executions, export) : print_table(executions)
+    print_table(executions)
   ensure
     close_persistent_http_client
   end
@@ -35,6 +35,8 @@ class ExecutionsCommand # rubocop:disable Metrics/ClassLength
   private
 
   def print_table(executions)
+    return puts 'No executions found.' if executions.empty?
+
     rows = executions.map { |execution| Bitflyer::Cli::TerminalText.escape(execution.values_at(*FIELDS).join(' | ')) }
     puts HEADER, rows
   end
