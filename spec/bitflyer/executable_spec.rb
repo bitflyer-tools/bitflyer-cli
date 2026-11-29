@@ -406,6 +406,27 @@ describe 'bitflyer executable', :stop_state, :counter_trade_state do
       .with(product_code: 'FX_BTC_JPY', count: 100, child_order_acceptance_id: 'JRF-accepted').once
   end
 
+  {
+    'missing/fills.csv' => [Errno::ENOENT, []],
+    'fills.csv' => [Errno::EISDIR, ['fills.csv']]
+  }.each do |path, (cause, entries)|
+    it "reports #{cause} for an invalid execution CSV destination without leaving a temporary file" do
+      stub_responses(stub_persistent_client, executions: [])
+
+      Dir.mktmpdir do |directory|
+        entries.each { |entry| Dir.mkdir(File.join(directory, entry)) }
+        destination = File.join(directory, path)
+        diagnostic = /\ACould not export executions to #{Regexp.escape(destination)}: #{Regexp.escape(cause.new.message)}[^\n]*\n\z/
+
+        expect do
+          expect { run_cli('executions', '--export', destination) }
+            .to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
+        end.to output(diagnostic).to_stderr.and output('').to_stdout
+        expect(Dir.children(directory)).to eq(entries)
+      end
+    end
+  end
+
   it 'leaves an existing export file untouched when a valueless switch with a newline precedes a valid path' do
     client = stub_persistent_client
     expect(client).not_to receive(:executions)

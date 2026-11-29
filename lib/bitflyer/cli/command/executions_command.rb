@@ -11,6 +11,7 @@ class ExecutionsCommand
   include HasHTTPClient
 
   class LookupFailed < StandardError; end
+  class ExportFailed < StandardError; end
 
   PAGE_SIZE = 100
   MAX_PAGES = 1_000
@@ -43,6 +44,11 @@ class ExecutionsCommand
   end
 
   def export_csv(executions, path)
+    write_csv(executions, path)
+    puts "Exported #{executions.size} execution#{'s' unless executions.size == 1} to #{path}."
+  end
+
+  def write_csv(executions, path)
     Tempfile.create('executions-', File.dirname(path)) do |file|
       csv = CSV.new(file)
       csv << CSV_HEADER
@@ -50,7 +56,9 @@ class ExecutionsCommand
       file.close
       File.rename(file.path, path)
     end
-    puts "Exported #{executions.size} execution#{'s' unless executions.size == 1} to #{path}."
+  rescue SystemCallError, IOError => e
+    message = "Could not export executions to #{path}: #{e.message}"
+    raise ExportFailed, Bitflyer::Cli::TerminalText.escape(message.scrub)
   end
 
   def fetch_executions(filters)
