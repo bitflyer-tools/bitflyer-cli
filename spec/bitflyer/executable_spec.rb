@@ -406,6 +406,22 @@ describe 'bitflyer executable', :stop_state, :counter_trade_state do
       .with(product_code: 'FX_BTC_JPY', count: 100, child_order_acceptance_id: 'JRF-accepted').once
   end
 
+  it 'leaves an existing export file untouched when the export path is missing' do
+    client = stub_persistent_client
+    expect(client).not_to receive(:executions)
+
+    Dir.mktmpdir do |directory|
+      Dir.chdir(directory) do
+        File.write('export', 'existing content')
+
+        expect do
+          expect { run_cli('executions', '--export') }.to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
+        end.to output("No value provided for option '--export'\n").to_stderr
+        expect(File.read('export')).to eq('existing content')
+      end
+    end
+  end
+
   it 'prints an execution lookup rejection to stderr and exits unsuccessfully' do
     private_client = stub_persistent_client
     stub_responses(private_client, executions: { 'status' => -1, 'error_message' => 'Permission denied' })

@@ -40,16 +40,17 @@ module Bitflyer
       end
 
       desc 'executions', 'show recent account executions for FX_BTC_JPY'
-      method_option :child_order_id, type: :string, desc: 'Child order ID from open_orders'
-      method_option :child_order_acceptance_id, type: :string, desc: 'Child order acceptance ID from TWAP output'
+      method_option :child_order_id, type: :string, lazy_default: '', repeatable: true,
+                                     desc: 'Child order ID from open_orders'
+      method_option :child_order_acceptance_id, type: :string, lazy_default: '', repeatable: true,
+                                                desc: 'Child order acceptance ID from TWAP output'
       method_option :all, type: :boolean, default: false,
                           desc: 'Page through the full execution history instead of the latest page'
-      method_option :export, type: :string, banner: 'PATH',
+      method_option :export, type: :string, lazy_default: '', repeatable: true, banner: 'PATH',
                              desc: 'Write executions as CSV to PATH instead of printing a table'
       def executions
-        ExecutionsCommand.new.run(child_order_id: options[:child_order_id],
-                                  child_order_acceptance_id: options[:child_order_acceptance_id],
-                                  all: options[:all], export: options[:export])
+        values = %i[child_order_id child_order_acceptance_id export].to_h { |name| [name, execution_option(name)] }
+        ExecutionsCommand.new.run(**values, all: options[:all])
       end
 
       desc 'open_orders', 'show active child orders and parent strategies'
@@ -96,6 +97,17 @@ module Bitflyer
       desc 'summary', 'show current balance information'
       def summary
         SummaryCommand.new.run
+      end
+
+      private
+
+      def execution_option(name)
+        values = Array(options[name])
+        if values.any? { |value| value.nil? || value.empty? }
+          raise Thor::MalformattedArgumentError, "No value provided for option '--#{name.to_s.tr('_', '-')}'"
+        end
+
+        values.last
       end
     end
   end
