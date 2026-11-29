@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'csv'
+require 'bitflyer/cli/before_pagination'
 require 'bitflyer/cli/has_http_client'
 require 'bitflyer/cli/persistent_http_client'
 require 'bitflyer/cli/terminal_text'
@@ -57,24 +58,17 @@ class ExecutionsCommand
     executions = []
     before = nil
     MAX_PAGES.times do
-      page = executions_page(filters.merge(before: before).compact)
-      raise_lookup_failed(page) unless page.is_a?(Array) && page.all? { |execution| complete_execution?(execution) }
-
-      executions.concat(page)
-      return executions if page.size < PAGE_SIZE
-
+      page = fetch_executions(filters.merge(before: before).compact)
       before = next_cursor(page, before)
+      executions.concat(page)
+      return executions unless before
     end
     raise LookupFailed, "Could not list executions. Exceeded the #{MAX_PAGES}-page request limit."
   end
 
   def next_cursor(page, before)
-    ids = page.map { |execution| execution['id'] }
-    if ids.all? { |id| id.is_a?(Integer) && id.positive? }
-      cursor = ids.min
-      return cursor if before.nil? || cursor < before
-    end
-
+    Bitflyer::Cli::BeforePagination.next_cursor(page, before: before, page_size: PAGE_SIZE)
+  rescue Bitflyer::Cli::BeforePagination::InvalidPage
     raise LookupFailed, 'Could not paginate account executions.'
   end
 
