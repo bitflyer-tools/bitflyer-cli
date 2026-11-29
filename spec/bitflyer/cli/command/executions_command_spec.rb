@@ -1,4 +1,5 @@
 require 'spec_helper'
+require 'weakref'
 
 describe ExecutionsCommand do
   let(:client) { stub_persistent_client }
@@ -86,10 +87,75 @@ describe ExecutionsCommand do
       expect { described_class.new.run(all: true) }
         .to raise_error(described_class::LookupFailed, /Could not paginate account executions/)
     end
+
+    context 'when exporting' do
+      let(:first_page) { Array.new(described_class::PAGE_SIZE) { |i| fill(200 - i, '2025-01-01T00:00:00') } }
+      let(:directory) { Dir.mktmpdir }
+      let(:path) { File.join(directory, 'executions.csv') }
+
+      after { FileUtils.remove_entry(directory) }
+
+      it 'releases parsed rows between requests and exports 99,900 fills in exchange order' do
+        previous_row = nil
+        allow(client).to receive(:executions) do |**filters|
+          before = filters.fetch(:before, 99_901)
+          if [99_801, 1].include?(before)
+            GC.start
+            expect(previous_row.weakref_alive?).to be_falsey
+          end
+          page = (before - 1).downto([before - 100, 1].max).map do |id|
+            fill(id, '2025-01-01T00:00:00').merge('price' => id)
+          end
+          previous_row = WeakRef.new(page.last) unless page.empty?
+          page
+        end
+        File.write(path, 'previous export')
+
+        expect { described_class.new.run(all: true, export: path) }
+          .to output("Exported 99900 executions to #{path}.\n").to_stdout
+        CSV.open(path) do |csv|
+          expect(csv.shift).to eq(described_class::CSV_HEADER)
+          expect(csv.map { |row| row[2].to_i }).to eq(99_900.downto(1).to_a)
+        end
+        expect(Dir.children(directory)).to eq(['executions.csv'])
+      end
+
+      it 'preserves the destination when the history is empty' do
+        stub_responses(client, executions: [])
+        File.write(path, 'previous export')
+
+        expect { described_class.new.run(all: true, export: path) }.to output("No executions found.\n").to_stdout
+        expect(File.read(path)).to eq('previous export')
+        expect(Dir.children(directory)).to eq(['executions.csv'])
+      end
+
+      {
+        'a malformed page' => /Unexpected response/,
+        'a stalled cursor' => /Could not paginate/,
+        'a transport failure' => /Could not list executions/,
+        'the request limit' => /Exceeded the 1-page request limit/
+      }.each do |failure, message|
+        it "preserves an existing destination and leaves no partial CSV after #{failure}" do
+          allow(client).to receive(:executions).with(product_code: 'FX_BTC_JPY', count: 100).and_return(first_page)
+          next_page = allow(client).to receive(:executions).with(product_code: 'FX_BTC_JPY', count: 100, before: 101)
+          case failure
+          when 'a malformed page' then next_page.and_return([fill(100, nil)])
+          when 'a stalled cursor' then next_page.and_return(first_page)
+          when 'a transport failure' then next_page.and_raise(Net::ReadTimeout)
+          when 'the request limit' then stub_const('ExecutionsCommand::MAX_PAGES', 1)
+          end
+          File.write(path, 'previous export')
+
+          expect { described_class.new.run(all: true, export: path) }.to raise_error(described_class::LookupFailed, message)
+          expect(File.read(path)).to eq('previous export')
+          expect(Dir.children(directory)).to eq(['executions.csv'])
+        end
+      end
+    end
   end
 
   describe 'with export:' do
-    it 'writes the full history as CSV instead of printing a table' do
+    it 'writes a single page as CSV instead of printing a table' do
       fill = {
         'exec_date' => '2025-01-01T00:00:00', 'side' => 'SELL', 'price' => 30_000, 'size' => 0.01,
         'commission' => 0, 'child_order_id' => 'JOR-order', 'child_order_acceptance_id' => 'JRF-accepted'
