@@ -30,7 +30,7 @@ module Bitflyer
         acceptance_id, saved_parameters, completed = parse(value)
         return yield(record_path) if !completed || acceptance_id.empty? || saved_parameters != parameters
 
-        [acceptance_id, 'COMPLETED', record_path]
+        [acceptance_id, 'COMPLETED', record_path, saved_parameters]
       end
 
       def self.write(path, status, parameters)

@@ -66,7 +66,7 @@ class StopByRangeCommand
 
     raise_conflicting_stops(conflicts) unless conflicts.empty?
 
-    return if pending_stop?(submission, pending, description)
+    return if pending_stop?(submission, pending, stop.fetch(:side))
     return unless current_stop_matches?(range, stop)
 
     submit_stop(stop, description, submission)
@@ -90,16 +90,17 @@ class StopByRangeCommand
     raise LookupFailed, message
   end
 
-  def pending_stop?(submission, pending, description)
-    id, state, record_path = submission.reconcile(pending, parent_order_lookup)
+  def pending_stop?(submission, pending, side)
+    id, state, record_path, parameters = submission.reconcile(pending, parent_order_lookup)
     return false unless id
 
-    if id == Bitflyer::Cli::StopSubmission::UNVERIFIED
-      submission.raise_unverified("Stop order #{description} is unverified and awaiting confirmation.")
-    end
+    description = " #{[side, *parameters].join(' / ')}" if parameters
+    message = "Stop order#{description} is unverified and awaiting confirmation."
+    submission.raise_unverified(message) if id == Bitflyer::Cli::StopSubmission::UNVERIFIED
 
     escaped_id = Bitflyer::Cli::TerminalText.escape(id.to_s)
-    puts "Previous stop order #{description} (#{escaped_id}): #{state || 'awaiting confirmation'}"
+    status = state || (parameters ? 'awaiting confirmation' : 'awaiting confirmation (parameters unavailable)')
+    puts "Previous stop order#{description} (#{escaped_id}): #{status}"
     puts "Completed submission record: #{record_path}" if record_path
     true
   end
