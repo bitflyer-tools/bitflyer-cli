@@ -134,6 +134,14 @@ describe 'Coordinating protective stops with counter trades', :stop_state do
     expect(private_client).to have_received(:send_child_order).once
   end
 
+  it 'blocks a counter trade when a legacy stop submission is unverified' do
+    record = File.join(@stop_state_directory, 'a' * 64)
+    File.write(record, 'unverified')
+
+    expect { run_counter_trade }.to raise_error(Thor::Error, /unverified.*#{Regexp.escape(record)}/)
+    expect(private_client).not_to have_received(:send_child_order)
+  end
+
   it 'blocks a stop placement while a counter trade submitted first remains unresolved' do
     expect { run_counter_trade }.to output("Clear position SELL / 0.2\n").to_stdout
     expect(private_client).to have_received(:send_child_order).once

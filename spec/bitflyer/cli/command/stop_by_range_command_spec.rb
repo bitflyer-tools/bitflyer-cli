@@ -118,7 +118,7 @@ describe StopByRangeCommand, :stop_state do
       record_path = File.join(directory, key)
       acceptance_id = response.fetch('parent_order_acceptance_id')
       FileUtils.mkdir_p(directory)
-      File.write(record_path, "completed:#{acceptance_id}")
+      File.write(record_path, JSON.generate(status: "completed:#{acceptance_id}", parameters: [995_000.0, 0.2]))
 
       command = described_class.new
       allow(command).to receive(:current_stop).and_wrap_original do |original, range|
@@ -142,7 +142,7 @@ describe StopByRangeCommand, :stop_state do
 
         records = Dir.children(directory).reject { |name| name.end_with?('.lock') }
         expect(records).to contain_exactly(match(/\A[0-9a-f]{64}\z/))
-        expect(File.read(File.join(directory, records.first))).to eq('unverified')
+        expect(JSON.parse(File.read(File.join(directory, records.first))).fetch('status')).to eq('unverified')
         open.call(path, *args) do |handle|
           allow(handle).to receive(:fsync).and_wrap_original do |fsync|
             fsync.call.tap { synced << path }
@@ -270,7 +270,7 @@ describe StopByRangeCommand, :stop_state do
         expect { run }.to raise_error(Thor::Error, message) do |error|
           expect(error.message).to include(state, record)
         end
-        expect(File.read(record)).to eq(response.fetch('parent_order_acceptance_id'))
+        expect(JSON.parse(File.read(record)).fetch('status')).to eq(response.fetch('parent_order_acceptance_id'))
         expect(private_client).to have_received(:send_parent_order).once
       end
     end
@@ -289,7 +289,7 @@ describe StopByRangeCommand, :stop_state do
                   'Wait for the position to reflect the fill before retrying. ' \
                   "Submission record: #{record}"
         expect { run }.to raise_error(Thor::Error, message)
-        expect(File.read(record)).to eq(response.fetch('parent_order_acceptance_id'))
+        expect(JSON.parse(File.read(record)).fetch('status')).to eq(response.fetch('parent_order_acceptance_id'))
         expect(private_client).to have_received(:send_parent_order).once
       end
     end
@@ -321,7 +321,7 @@ describe StopByRangeCommand, :stop_state do
           expect { run }.to raise_error(Thor::Error, /requires reconciliation after 10 history requests/) do |error|
             expect(error.message).to include(record_path)
           end
-          expect(File.read(record_path)).to eq(acceptance_id)
+          expect(JSON.parse(File.read(record_path)).fetch('status')).to eq(acceptance_id)
           expect(private_client).to have_received(:parent_orders).exactly(12).times
           expect(private_client).not_to have_received(:parent_orders).with(hash_including(parent_order_state: 'COMPLETED'))
           expect(private_client).to have_received(:send_parent_order).once
@@ -349,7 +349,7 @@ describe StopByRangeCommand, :stop_state do
           message = 'Stop order JRF\\r\\n\\e[2J still requires reconciliation after 10 history requests. ' \
                     "Submission record: #{record_path}"
           expect { run }.to raise_error(Thor::Error, message)
-          expect(File.read(record_path)).to eq(acceptance_id)
+          expect(JSON.parse(File.read(record_path)).fetch('status')).to eq(acceptance_id)
           expect(private_client).to have_received(:parent_orders).exactly(12).times
           expect(private_client).to have_received(:send_parent_order).once
         end
@@ -365,6 +365,85 @@ describe StopByRangeCommand, :stop_state do
         expect { run }.to output(/Previous stop order.*#{response.values.first}.*COMPLETED/).to_stdout
       end
       expect(private_client).to have_received(:send_parent_order).once
+    end
+
+    it 'places a stop with a different trigger after reconciling the original as completed' do
+      expect { run }.to output(/Set stop order/).to_stdout
+      allow(private_client).to receive(:parent_orders)
+        .with(hash_including(parent_order_state: 'COMPLETED')).and_return([response])
+
+      expect { run(6000) }.to output("Set stop order SELL / 994000.0 / 0.2\n").to_stdout
+      expect(private_client).to have_received(:send_parent_order)
+        .with(stop_order(side: 'SELL', trigger_price: 994_000.0, size: 0.2)).once
+    end
+
+    it 'places a stop for a new position after recording the original completion' do
+      expect { run }.to output(/Set stop order/).to_stdout
+      allow(private_client).to receive(:parent_orders)
+        .with(hash_including(parent_order_state: 'COMPLETED')).and_return([response], [])
+      expect { run }.to output(/Previous stop order.*COMPLETED/).to_stdout
+
+      allow(private_client).to receive(:positions).and_return([position(side: 'BUY', price: 1_100_000, size: 0.1)])
+      expect { run }.to output("Set stop order SELL / 1095000.0 / 0.1\n").to_stdout
+      expect(private_client).to have_received(:send_parent_order)
+        .with(stop_order(side: 'SELL', trigger_price: 1_095_000.0, size: 0.1)).once
+    end
+
+    it 'blocks retrying the original completed stop after a different stop is rejected' do
+      expect { run }.to output(/Set stop order/).to_stdout
+      allow(private_client).to receive(:parent_orders)
+        .with(hash_including(parent_order_state: 'COMPLETED')).and_return([response], [])
+      rejection = Bitflyer::Cli::PersistentHTTPClient::PostResponse.new(
+        400, 'status' => -200, 'error_message' => 'Order rejected'
+      )
+      allow(private_client).to receive(:send_parent_order)
+        .with(stop_order(side: 'SELL', trigger_price: 994_000.0, size: 0.2)).and_return(rejection)
+
+      expect { run(6000) }.to raise_error(Bitflyer::Cli::OrderRejected, 'Order rejected')
+      expect { run }.to output(/Previous stop order.*#{response.values.first}.*COMPLETED/).to_stdout
+      expect(private_client).to have_received(:send_parent_order).exactly(2).times
+    end
+
+    it 'keeps a completed stop after a different accepted stop is canceled without fills' do
+      original_id = response.fetch('parent_order_acceptance_id')
+      replacement = response.merge('parent_order_acceptance_id' => 'JRF-replacement')
+      allow(private_client).to receive(:send_parent_order)
+        .with(stop_order(side: 'SELL', trigger_price: 994_000.0, size: 0.2))
+        .and_return(Bitflyer::Cli::PersistentHTTPClient::PostResponse.new(200, replacement))
+
+      expect { run }.to output(/Set stop order/).to_stdout
+      allow(private_client).to receive(:parent_orders)
+        .with(hash_including(parent_order_state: 'COMPLETED')).and_return([response], [])
+      expect { run(6000) }.to output(/Set stop order/).to_stdout
+      allow(private_client).to receive(:parent_orders)
+        .with(hash_including(parent_order_state: 'CANCELED')).and_return([replacement.merge('executed_size' => 0)])
+
+      2.times do
+        expect { run }.to output(/Previous stop order.*#{original_id}.*COMPLETED/).to_stdout
+      end
+      expect(private_client).to have_received(:send_parent_order).exactly(2).times
+    end
+
+    it 'blocks a different stop on the same closing side while the original is unresolved' do
+      expect { run }.to output(/Set stop order/).to_stdout
+
+      expect { run(6000) }.to output(/awaiting confirmation/).to_stdout
+      expect(private_client).to have_received(:send_parent_order).once
+    end
+
+    ['', 'completed:'].each do |prefix|
+      it "requires reconciliation for a legacy #{prefix.empty? ? 'acceptance ID' : 'completion marker'}" do
+        stop = stop_order(side: 'SELL', trigger_price: 995_000.0, size: 0.2).fetch(:parameters).first
+        submission = Bitflyer::Cli::StopSubmission.new('key', stop)
+        FileUtils.mkdir_p(File.dirname(submission.path))
+        File.write(submission.path, "#{prefix}#{response.fetch('parent_order_acceptance_id')}")
+        allow(private_client).to receive(:parent_orders)
+          .with(hash_including(parent_order_state: 'COMPLETED')).and_return([response])
+
+        expect { run(6000) }.to raise_error(Bitflyer::Cli::StopSubmission::Unverified,
+                                           /unknown parameters.*requires reconciliation.*#{Regexp.escape(submission.path)}/m)
+        expect(private_client).not_to have_received(:send_parent_order)
+      end
     end
 
     context 'with a malicious parent order acceptance ID reconciled as completed' do
@@ -453,7 +532,7 @@ describe StopByRangeCommand, :stop_state do
       stub_responses(private_client, send_parent_order: post_response(200, { 'parent_order_acceptance_id' => "\u00A0" }))
 
       expect { run }.to raise_error(Bitflyer::Cli::StopSubmission::Unverified, /verify stop order acceptance/) do |error|
-        expect(File.read(error.message.split.last)).to eq('unverified')
+        expect(JSON.parse(File.read(error.message.split.last)).fetch('status')).to eq('unverified')
       end
       expect { run }.to raise_error(Bitflyer::Cli::StopSubmission::Unverified, /unverified.*awaiting confirmation/)
       expect(private_client).to have_received(:send_parent_order).once
