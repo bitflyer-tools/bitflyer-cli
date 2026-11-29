@@ -105,9 +105,10 @@ When upgrading from a version that uses one lock file per stop, finish all
 running `stop_by_range` commands before using the new version. You can then
 remove the older lock files whose names are a SHA-256 digest followed by `.lock`.
 
-The CLI retains a completed stop's record so that a stale position snapshot
-cannot trigger a duplicate order with the same parameters. If a new position
-needs a stop with those same parameters, verify the new position and the old
+The CLI retains a completed stop's record even when it accepts a stop with
+different parameters, so a stale position snapshot cannot trigger a duplicate
+order with the same parameters. If a new position needs a stop with those same
+parameters, verify the new position and the old
 stop's completion in bitFlyer, then remove the completed record at the path
 shown by the CLI while no `stop_by_range` commands are running. A completed
 record with a different trigger price or size allows a new stop after the

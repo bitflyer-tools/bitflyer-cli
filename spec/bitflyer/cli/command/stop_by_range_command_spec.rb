@@ -404,6 +404,26 @@ describe StopByRangeCommand, :stop_state do
       expect(private_client).to have_received(:send_parent_order).exactly(2).times
     end
 
+    it 'keeps a completed stop after a different accepted stop is canceled without fills' do
+      original_id = response.fetch('parent_order_acceptance_id')
+      replacement = response.merge('parent_order_acceptance_id' => 'JRF-replacement')
+      allow(private_client).to receive(:send_parent_order)
+        .with(stop_order(side: 'SELL', trigger_price: 994_000.0, size: 0.2))
+        .and_return(Bitflyer::Cli::PersistentHTTPClient::PostResponse.new(200, replacement))
+
+      expect { run }.to output(/Set stop order/).to_stdout
+      allow(private_client).to receive(:parent_orders)
+        .with(hash_including(parent_order_state: 'COMPLETED')).and_return([response], [])
+      expect { run(6000) }.to output(/Set stop order/).to_stdout
+      allow(private_client).to receive(:parent_orders)
+        .with(hash_including(parent_order_state: 'CANCELED')).and_return([replacement.merge('executed_size' => 0)])
+
+      2.times do
+        expect { run }.to output(/Previous stop order.*#{original_id}.*COMPLETED/).to_stdout
+      end
+      expect(private_client).to have_received(:send_parent_order).exactly(2).times
+    end
+
     it 'blocks a different stop on the same closing side while the original is unresolved' do
       expect { run }.to output(/Set stop order/).to_stdout
 

@@ -4,7 +4,6 @@ require 'bigdecimal'
 require 'digest'
 require 'json'
 require 'thor'
-require 'bitflyer/cli/durable_file'
 require 'bitflyer/cli/order_rejected'
 require 'bitflyer/cli/parent_order_lookup'
 require 'bitflyer/cli/persistent_http_client'
@@ -50,39 +49,48 @@ module Bitflyer
       end
 
       def reconcile(pending, lookup)
+        return archived_completion unless pending
+
         acceptance_id, parameters, completed = pending
         return [acceptance_id, nil] if acceptance_id == UNVERIFIED
 
         state = completed ? 'COMPLETED' : terminal_state(acceptance_id, lookup)
-        if state == 'COMPLETED'
-          record("#{StopSubmissionRecord::COMPLETED_PREFIX}#{acceptance_id}", parameters) unless completed
-          return completed_stop(acceptance_id, parameters)
-        end
+        return reconcile_completion(acceptance_id, parameters, completed) if state == 'COMPLETED'
+        return [acceptance_id, nil] unless state
 
-        clear if state
-        [acceptance_id, state]
+        File.unlink(path)
+        archived_completion
       end
 
       def submit(acceptance_key, &)
-        previous = StopSubmissionRecord.read_file(@path)
-        record(UNVERIFIED)
-        record_response(receive_response(&), acceptance_key, previous)
+        StopSubmissionRecord.write(path, UNVERIFIED, @parameters)
+        record_response(receive_response(&), acceptance_key)
       end
 
-      def raise_unverified(message)
+      def raise_unverified(message, record_path = path)
         raise Unverified, "#{message}\nCheck the order in bitFlyer before retrying. " \
-                          "Once you confirm the outcome, remove the unverified submission record at:\n#{path}"
+                          "Once you confirm the outcome, remove the unverified submission record at:\n#{record_path}"
       end
 
       private
 
-      def completed_stop(acceptance_id, parameters)
-        unless parameters
-          id = TerminalText.escape(acceptance_id)
-          raise_unverified("Completed stop order (#{id}) has unknown parameters and requires reconciliation.")
-        end
+      def reconcile_completion(acceptance_id, parameters, completed)
+        status = "#{StopSubmissionRecord::COMPLETED_PREFIX}#{acceptance_id}"
+        StopSubmissionRecord.write(path, status, parameters) unless completed
+        id = TerminalText.escape(acceptance_id)
+        raise_unverified("Completed stop (#{id}) has unknown parameters and requires reconciliation.") unless parameters
 
-        [acceptance_id, 'COMPLETED'] if parameters == @parameters
+        return [acceptance_id, 'COMPLETED', path] if parameters == @parameters
+
+        StopSubmissionRecord.archive(path, status, parameters)
+        File.unlink(path)
+        archived_completion
+      end
+
+      def archived_completion
+        StopSubmissionRecord.read_completion(path, @parameters) do |record_path|
+          raise_unverified('Completed stop record requires reconciliation.', record_path)
+        end
       end
 
       def terminal_state(pending, lookup)
@@ -118,24 +126,16 @@ module Bitflyer
         raise_unverified('Could not verify stop order acceptance due to a communication error.')
       end
 
-      def record(status, parameters = @parameters)
-        DurableFile.replace(@path, JSON.generate(status: status, parameters: parameters))
-      end
-
-      def record_response(response, acceptance_key, previous)
+      def record_response(response, acceptance_key)
         case OrderRejected.classify(response, acceptance_key)
         when :accepted
-          record(response.body.fetch(acceptance_key))
+          StopSubmissionRecord.write(path, response.body.fetch(acceptance_key), @parameters)
         when :rejected
-          previous ? DurableFile.replace(@path, previous) : clear
+          File.unlink(path)
           OrderRejected.raise_rejection!(response.body)
         else
           raise_unverified("Could not verify stop order acceptance (HTTP #{response.status}).")
         end
-      end
-
-      def clear
-        File.unlink(@path)
       end
     end
   end
