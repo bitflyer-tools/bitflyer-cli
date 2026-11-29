@@ -201,6 +201,21 @@ describe Bitflyer::Cli::Runner do
     end
   end
 
+  { 'live mode' => [], 'preview mode' => ['--dry-run'] }.each do |mode, flags|
+    it "rejects an overflowing TWAP slice count in #{mode} before initializing the exchange client" do
+      count = "#{'9' * 310}.0"
+      twap = OrderByTWAPCommand.new
+      allow(OrderByTWAPCommand).to receive(:new).and_return(twap)
+      expect(twap).not_to receive(:http_private_client)
+
+      expect do
+        expect do
+          start('order_by_twap', '-a=0.01', '-t=buy', "--number-of-times=#{count}", '-i=0', *flags)
+        end.to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
+      end.to output("--number-of-times must be a positive whole number\n").to_stderr
+    end
+  end
+
   it 'rejects an unsupported TWAP order type without sending orders' do
     client = stub_persistent_client
     stub_responses(client, send_child_order: { 'child_order_acceptance_id' => 'JRF20180101-000000-000001' })
