@@ -599,7 +599,7 @@ describe SummaryCommand do
     end
   end
 
-  it 'refreshes the balance and detects another crossing while a webhook request is blocked' do
+  it 'refreshes the balance during a blocked webhook request and delivers the next alert after invalid gzip' do
     command = described_class.new(
       notify_webhook: 'https://example.com/hook', alert_price: 1_010_000, alert_balance: 45_000
     )
@@ -622,8 +622,13 @@ describe SummaryCommand do
     response = instance_double(Net::HTTPOK, code: '200')
     allow(Net::HTTP).to receive(:start).with('example.com', 443, use_ssl: true).and_yield(http)
     allow(http).to receive(:request) do |request|
-      requests << [JSON.parse(request.body).fetch('text'), Thread.current]
-      release_response.pop
+      message = JSON.parse(request.body).fetch('text')
+      requests << [message, Thread.current]
+      if message.start_with?('Price alert:')
+        release_response.pop
+        raise Zlib::DataError
+      end
+
       response
     end
 
@@ -652,7 +657,9 @@ describe SummaryCommand do
       raise Interrupt
     end
 
-    expect(capture_stdout { command.run }).to include('Balance:  41,000')
+    expect do
+      expect(capture_stdout { command.run }).to include('Balance:  41,000')
+    end.to output("Failed to send alert webhook: Zlib::DataError\n").to_stderr
     expect(delivery_worker).not_to be_alive
   end
 
