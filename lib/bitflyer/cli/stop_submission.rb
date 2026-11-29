@@ -45,10 +45,8 @@ module Bitflyer
       end
 
       def pending
-        value = File.read(@path, mode: File::RDONLY | File::NOFOLLOW)
-        StopSubmissionRecord.parse(value)
-      rescue Errno::ENOENT
-        nil
+        value = StopSubmissionRecord.read_file(@path)
+        StopSubmissionRecord.parse(value) if value
       end
 
       def reconcile(pending, lookup)
@@ -66,8 +64,9 @@ module Bitflyer
       end
 
       def submit(acceptance_key, &)
+        previous = StopSubmissionRecord.read_file(@path)
         record(UNVERIFIED)
-        record_response(receive_response(&), acceptance_key)
+        record_response(receive_response(&), acceptance_key, previous)
       end
 
       def raise_unverified(message)
@@ -123,12 +122,12 @@ module Bitflyer
         DurableFile.replace(@path, JSON.generate(status: status, parameters: parameters))
       end
 
-      def record_response(response, acceptance_key)
+      def record_response(response, acceptance_key, previous)
         case OrderRejected.classify(response, acceptance_key)
         when :accepted
           record(response.body.fetch(acceptance_key))
         when :rejected
-          clear
+          previous ? DurableFile.replace(@path, previous) : clear
           OrderRejected.raise_rejection!(response.body)
         else
           raise_unverified("Could not verify stop order acceptance (HTTP #{response.status}).")

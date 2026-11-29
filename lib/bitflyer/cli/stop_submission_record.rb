@@ -8,6 +8,12 @@ module Bitflyer
       UNVERIFIED = 'unverified'
       COMPLETED_PREFIX = 'completed:'
 
+      def self.read_file(path)
+        File.read(path, mode: File::RDONLY | File::NOFOLLOW)
+      rescue Errno::ENOENT
+        nil
+      end
+
       def self.parse(value)
         status, parameters = read(value)
         completed = status.start_with?(COMPLETED_PREFIX)

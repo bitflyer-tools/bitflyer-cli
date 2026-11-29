@@ -389,6 +389,21 @@ describe StopByRangeCommand, :stop_state do
         .with(stop_order(side: 'SELL', trigger_price: 1_095_000.0, size: 0.1)).once
     end
 
+    it 'blocks retrying the original completed stop after a different stop is rejected' do
+      expect { run }.to output(/Set stop order/).to_stdout
+      allow(private_client).to receive(:parent_orders)
+        .with(hash_including(parent_order_state: 'COMPLETED')).and_return([response], [])
+      rejection = Bitflyer::Cli::PersistentHTTPClient::PostResponse.new(
+        400, 'status' => -200, 'error_message' => 'Order rejected'
+      )
+      allow(private_client).to receive(:send_parent_order)
+        .with(stop_order(side: 'SELL', trigger_price: 994_000.0, size: 0.2)).and_return(rejection)
+
+      expect { run(6000) }.to raise_error(Bitflyer::Cli::OrderRejected, 'Order rejected')
+      expect { run }.to output(/Previous stop order.*#{response.values.first}.*COMPLETED/).to_stdout
+      expect(private_client).to have_received(:send_parent_order).exactly(2).times
+    end
+
     it 'blocks a different stop on the same closing side while the original is unresolved' do
       expect { run }.to output(/Set stop order/).to_stdout
 
