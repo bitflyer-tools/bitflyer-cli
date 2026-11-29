@@ -76,8 +76,10 @@ class OrderByTWAPCommand
   end
 
   def whole_order_count(number)
-    count = number.to_i
-    return count if number == count && count.positive?
+    if number.finite?
+      count = number.to_i
+      return count if number == count && count.positive?
+    end
 
     raise Thor::MalformattedArgumentError, '--number-of-times must be a positive whole number'
   end
