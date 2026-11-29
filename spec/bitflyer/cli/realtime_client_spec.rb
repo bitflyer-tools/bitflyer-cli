@@ -218,15 +218,24 @@ describe Bitflyer::Cli::RealtimeClient do
     reader&.close
   end
 
-  it 'redraws the account with the live price after connecting' do
+  it 'redraws the account with the live price after retrying a refused first dial' do
     stub_responses(stub_persistent_client, positions: [], collateral: { 'collateral' => 0 })
     command = SummaryCommand.new
     subscribed = observe_subscription(command)
+    retrying = Queue.new
+    resume_feed = Queue.new
+    stub_tcp_failure(Errno::ECONNREFUSED)
 
     with_tls_server(keep_open_connections: 1) do |requests, ready|
       allow(command).to receive(:sleep).with(5).and_call_original
+      expect(command).to receive(:sleep).with(1).once do
+        retrying << true
+        resume_feed.pop
+      end
       expect(command).to receive(:sleep).with(0.1).and_invoke(
         lambda do |_|
+          retrying.pop
+          resume_feed << true
           expect(requests.pop).to start_with('GET /socket.io/?transport=websocket ')
           subscribed.pop
           ready << true
@@ -236,8 +245,33 @@ describe Bitflyer::Cli::RealtimeClient do
       ).twice
 
       expect { Timeout.timeout(5) { command.run } }
-        .to output(/Current:  Stale.*Current:  1,010,000/m).to_stdout
+        .to output(/Current:  Stale.*Position: 0 \* 0\.0.*Balance:  N\/A.*Current:  1,010,000/m).to_stdout
     end
+  end
+
+  it 'cancels both workers and restores the cursor during the retry delay' do
+    private_client = stub_persistent_client
+    stub_responses(private_client, positions: [], collateral: { 'collateral' => 0 })
+    command = SummaryCommand.new
+    workers = Queue.new
+    expect(TCPSocket).to receive(:new).with('localhost', server.addr[1]).once.and_raise(Errno::ECONNREFUSED)
+
+    [1, 5].each do |delay|
+      expect(command).to receive(:sleep).with(delay).once do
+        workers << Thread.current
+        Thread.stop
+      end
+    end
+    stopped_workers = []
+    expect(command).to receive(:sleep).with(0.1).once do
+      stopped_workers = Array.new(2) { workers.pop }
+      raise Interrupt
+    end
+
+    expect { Timeout.timeout(5) { command.run } }
+      .to output(/\A\e\[\?25l.*Current:  Stale.*\e\[\?25h\z/m).to_stdout
+    expect(stopped_workers).to all(have_attributes(alive?: false))
+    expect(private_client).to have_received(:close).once
   end
 
   it 'closes a stalled upgrade and delivers executions after reconnecting' do
