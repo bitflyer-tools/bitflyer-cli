@@ -813,6 +813,18 @@ describe 'bitflyer executable', :stop_state, :counter_trade_state do
       end
     end
 
+    it 'exits without submitting a stop when the initial active order lookup returns a bodyless 503' do
+      unavailable = instance_double(Net::HTTPServiceUnavailable, code: '503', body: nil)
+      active_orders = an_object_having_attributes(path: %r{\A/v1/me/getparentorders\?})
+      allow(transport).to receive(:request).with(active_orders).and_return(unavailable)
+
+      expect do
+        expect { run_cli(*args) }.to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
+      end.to output("Failed to look up active parent orders: Empty HTTP response body (status 503).\n")
+        .to_stderr.and output('').to_stdout
+      expect(transport).not_to have_received(:request).with(instance_of(Net::HTTP::Post))
+    end
+
     it 'reports the pending record on a retry when the active order lookup returns a bodyless 503' do
       stop = { product_code: 'FX_BTC_JPY', condition_type: 'STOP', side: 'SELL', trigger_price: 995_000.0, size: 0.1 }
       submission = Bitflyer::Cli::StopSubmission.new('key', stop)
