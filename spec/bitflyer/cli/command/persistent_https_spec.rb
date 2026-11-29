@@ -445,11 +445,37 @@ describe 'Persistent exchange HTTPS' do
     allow(http).to receive(:request).with(an_object_having_attributes(path: collateral_path))
                                    .and_return(json_response(collateral: 50_000), unavailable,
                                                json_response(collateral: 60_000))
+
+    expect_summary_refresh_recovery(build_summary_command)
+  end
+
+  it 'renders the last complete snapshot as stale after an HTTPS proxy 407 and recovers on the next poll' do
+    http = instance_double(Net::HTTP, started?: true, finish: nil)
+    proxy_response = Net::HTTPProxyAuthenticationRequired.new('1.1', '407', 'Proxy Authentication Required')
+    expect(Net::HTTP).to receive(:start).with('api.bitflyer.jp', 443, use_ssl: true, keep_alive_timeout: 30)
+                                       .exactly(3).times.and_invoke(->(*) { http }, ->(*) { proxy_response.value },
+                                                                    ->(*) { http })
+    positions = [[position(side: 'BUY', price: 1_000_000, size: 0.1)],
+                 [position(side: 'BUY', price: 1_000_000, size: 0.2)]]
+    allow(http).to receive(:request).with(an_object_having_attributes(path: positions_path))
+                                   .and_return(*positions.map { |rows| json_response(rows) })
+    allow(http).to receive(:request).with(an_object_having_attributes(path: collateral_path))
+                                   .and_return(json_response(collateral: 50_000), json_response(collateral: 60_000))
+
+    command = build_summary_command
+    command.send(:close_persistent_http_client)
+
+    expect { expect_summary_refresh_recovery(command) }.to output(/Failed to look up positions:.*407/).to_stderr
+  end
+
+  def build_summary_command
     feed = stub_realtime_client
     allow(feed).to receive(:disconnected=)
     allow(feed).to receive(:executions_fx_btc_jpy=) { |callback| callback.call([{ 'price' => 1_000_000 }]) }
+    SummaryCommand.new
+  end
 
-    command = SummaryCommand.new
+  def expect_summary_refresh_recovery(command)
     poller = nil
     allow(command).to receive(:start_feed).and_wrap_original { |start| start.call.tap(&:join) }
     allow(Thread).to receive(:new) do |&poll|
