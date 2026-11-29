@@ -89,22 +89,42 @@ describe ExecutionsCommand do
   end
 
   describe 'with export:' do
-    it 'writes the full history as CSV instead of printing a table' do
-      fill = {
+    let(:export_fill) do
+      {
         'exec_date' => '2025-01-01T00:00:00', 'side' => 'SELL', 'price' => 30_000, 'size' => 0.01,
         'commission' => 0, 'child_order_id' => 'JOR-order', 'child_order_acceptance_id' => 'JRF-accepted'
       }
-      stub_responses(client, executions: [fill])
+    end
 
-      Dir.mktmpdir do |directory|
-        path = File.join(directory, 'executions.csv')
+    around do |example|
+      previous_umask = File.umask(0o022)
+      example.run
+    ensure
+      File.umask(previous_umask)
+    end
 
-        expect { described_class.new.run(export: path) }.to output(/Exported 1 execution to #{Regexp.escape(path)}/).to_stdout
+    { 'creates' => false, 'replaces' => true }.each do |action, existing|
+      it "#{action} a private CSV with the expected header and fill" do
+        stub_responses(client, executions: [export_fill])
 
-        expect(CSV.read(path)).to eq([
-          described_class::CSV_HEADER,
-          ['2025-01-01T00:00:00', 'SELL', '30000', '0.01', '0', 'JOR-order', 'JRF-accepted']
-        ])
+        Dir.mktmpdir do |directory|
+          path = File.join(directory, 'executions.csv')
+          if existing
+            File.write(path, "old,contents\n")
+            File.chmod(0o644, path)
+            old_inode = File.stat(path).ino
+          end
+
+          expect { described_class.new.run(export: path) }.to output("Exported 1 execution to #{path}.\n").to_stdout
+
+          stat = File.stat(path)
+          expect(stat.mode & 0o777).to eq(0o600)
+          expect(stat.ino).not_to eq(old_inode) if existing
+          expect(CSV.read(path)).to eq([
+            ['Execution time', 'Side', 'Price (JPY)', 'Size (BTC)', 'Commission', 'Child order ID', 'Acceptance ID'],
+            ['2025-01-01T00:00:00', 'SELL', '30000', '0.01', '0', 'JOR-order', 'JRF-accepted']
+          ])
+        end
       end
     end
 
