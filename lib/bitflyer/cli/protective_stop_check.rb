@@ -35,8 +35,7 @@ module Bitflyer
 
       def verify_local_submissions!
         directory = StopSubmission.state_directory
-        SubmissionStateDirectory.prepare(directory)
-        Dir.children(directory).grep(/\A[0-9a-f]{64}\z/).each do |name|
+        local_submission_names(directory).each do |name|
           path = File.join(directory, name)
           value = StopSubmissionRecord.read_file(path)
           next unless value && StopSubmissionRecord.parse(value).first == StopSubmissionRecord::UNVERIFIED
@@ -44,6 +43,13 @@ module Bitflyer
           raise Thor::Error, 'A protective stop submission is unverified. Reconcile it before counter trading. ' \
                              "Submission record: #{TerminalText.escape(path)}"
         end
+      end
+
+      def local_submission_names(directory)
+        SubmissionStateDirectory.prepare(directory)
+        names = Dir.children(directory)
+        StopSubmissionRecord.migrate_completions(directory, names)
+        names.grep(/\A[0-9a-f]{64}\z/)
       end
 
       def protective_stop?(order, offset_side)

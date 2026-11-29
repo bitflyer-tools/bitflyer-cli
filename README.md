@@ -118,7 +118,11 @@ remove the older lock files whose names are a SHA-256 digest followed by `.lock`
 
 The CLI retains a completed stop's record even when it accepts a stop with
 different parameters, so a stale position snapshot cannot trigger a duplicate
-order with the same parameters. If a new position needs a stop with those same
+order with the same parameters. Archived completions live in the `stops/completed`
+subdirectory. The next counter-trade check moves archives from the older layout
+into this subdirectory. Finish running older CLI versions before upgrading and
+use the upgraded CLI for subsequent retries.
+If a new position needs a stop with those same
 parameters, verify the new position and the old
 stop's completion in bitFlyer, then remove the completed record at the path
 shown by the CLI while no `stop_by_range` commands are running. A completed

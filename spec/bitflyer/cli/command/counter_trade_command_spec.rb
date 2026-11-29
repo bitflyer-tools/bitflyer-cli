@@ -119,6 +119,31 @@ describe CounterTradeCommand, :stop_state do
         .with(product_code: 'FX_BTC_JPY', child_order_type: 'MARKET', side: 'SELL', size: 0.3)
     end
 
+    it 'moves legacy completions out of subsequent scans and keeps blocking on an unverified stop' do
+      directory = Bitflyer::Cli::StopSubmission.state_directory
+      stop = Bitflyer::Cli::StopSubmission.new('key', { side: 'SELL', trigger_price: 995_000, size: 0.2 })
+      records = Bitflyer::Cli::StopSubmissionRecord
+      legacy_paths = [995_000, 994_000, 993_000].map do |price|
+        parameters = [price, 0.2]
+        digest = Digest::SHA256.hexdigest(parameters.map { |value| value.to_r.to_s }.to_json)
+        "#{stop.path}.completed-#{digest}".tap { |path| records.write(path, 'completed:accepted', parameters) }
+      end
+      records.write(stop.path, 'unverified', [992_000, 0.2])
+      expect(stop.reconcile(nil, nil)).to eq(['accepted', 'COMPLETED', legacy_paths.first])
+
+      expect { described_class.new.run }.to raise_error(Thor::Error, /protective stop submission is unverified/)
+      archive_directory = File.join(directory, 'completed')
+      expect(Dir.children(directory)).to contain_exactly('completed', File.basename(stop.path))
+      expect(Dir.children(archive_directory)).to match_array(legacy_paths.map { |path| File.basename(path) })
+      expect(stop.reconcile(nil, nil)).to eq(['accepted', 'COMPLETED', File.join(archive_directory, File.basename(legacy_paths.first))])
+
+      allow(Dir).to receive(:children).and_call_original
+      expect(Dir).to receive(:children).with(directory).once.and_call_original
+      expect(Dir).not_to receive(:children).with(archive_directory)
+      expect { described_class.new.run }.to raise_error(Thor::Error, /protective stop submission is unverified/)
+      expect(private_client).not_to have_received(:send_child_order)
+    end
+
     it 'does not submit an order if syncing the submission directory fails' do
       directory = Bitflyer::Cli::CounterTradeSubmission.state_directory
       directory_handle = instance_double(File)

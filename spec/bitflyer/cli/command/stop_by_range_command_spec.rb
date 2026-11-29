@@ -400,7 +400,9 @@ describe StopByRangeCommand, :stop_state do
         .with(stop_order(side: 'SELL', trigger_price: 994_000.0, size: 0.2)).and_return(rejection)
 
       expect { run(6000) }.to raise_error(Bitflyer::Cli::OrderRejected, 'Order rejected')
-      expect { run }.to output(/Previous stop order.*#{response.values.first}.*COMPLETED/).to_stdout
+      directory = Bitflyer::Cli::StopSubmission.state_directory
+      expect(Dir.children(directory)).to contain_exactly('completed', /\Aslot-\d+\.lock\z/)
+      expect { run }.to output(%r{Previous stop order.*#{response.values.first}.*COMPLETED.*#{directory}/completed/}m).to_stdout
       expect(private_client).to have_received(:send_parent_order).exactly(2).times
     end
 
