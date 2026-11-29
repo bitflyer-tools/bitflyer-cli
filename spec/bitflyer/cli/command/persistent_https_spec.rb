@@ -474,6 +474,50 @@ describe 'Persistent exchange HTTPS' do
     end).to_stdout
   end
 
+  it 'renders the last complete snapshot as stale after a proxy rejects an HTTPS tunnel and recovers on the next poll' do
+    http = instance_double(Net::HTTP, started?: false)
+    proxy_response = Net::HTTPProxyAuthenticationRequired.new('1.1', '407', 'Proxy Authentication Required')
+    expect(Net::HTTP).to receive(:start).with('api.bitflyer.jp', 443, use_ssl: true, keep_alive_timeout: 30)
+                                       .exactly(3).times.and_invoke(->(*) { http }, ->(*) { proxy_response.value },
+                                                                    ->(*) { http })
+    positions = [[position(side: 'BUY', price: 1_000_000, size: 0.1)],
+                 [position(side: 'BUY', price: 1_000_000, size: 0.2)]]
+    allow(http).to receive(:request).with(an_object_having_attributes(path: positions_path))
+                                   .and_return(*positions.map { |rows| json_response(rows) })
+    allow(http).to receive(:request).with(an_object_having_attributes(path: collateral_path))
+                                   .and_return(json_response(collateral: 50_000), json_response(collateral: 60_000))
+    feed = stub_realtime_client
+    allow(feed).to receive(:disconnected=)
+    allow(feed).to receive(:executions_fx_btc_jpy=) { |callback| callback.call([{ 'price' => 1_000_000 }]) }
+
+    command = SummaryCommand.new
+    poller = nil
+    allow(command).to receive(:start_feed).and_wrap_original { |start| start.call.tap(&:join) }
+    allow(Thread).to receive(:new) do |&poll|
+      poller = Fiber.new(&poll)
+      poller.resume
+      instance_double(Thread, kill: nil)
+    end
+    allow(command).to receive(:sleep).with(5) { Fiber.yield }
+    expect(command).to receive(:sleep).with(0.1).exactly(3).times.and_invoke(
+      lambda do |_|
+        command.send(:close_persistent_http_client)
+        poller.resume
+      end,
+      ->(_) { poller.resume },
+      ->(_) { raise Interrupt }
+    )
+
+    expect { command.run }.to output(satisfy do |output|
+      initial, stale, recovered = output.split("\e[4F\e[0J").drop(1)
+      expect(initial).to include('Position: 1,000,000 * 0.1', 'Balance:  50,000')
+      expect(initial).not_to include('[stale]')
+      expect(stale).to include('Position: 1,000,000 * 0.1', 'Balance:  50,000', '[stale]')
+      expect(recovered).to include('Position: 1,000,000 * 0.2', 'Balance:  60,000')
+      expect(recovered).not_to include('[stale]')
+    end).to_stdout.and output(/Failed to look up positions: .*407/).to_stderr
+  end
+
   def json_response(payload)
     instance_double(Net::HTTPOK, code: '200', body: JSON.generate(payload))
   end
