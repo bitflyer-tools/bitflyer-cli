@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require 'colorize'
+require 'thor'
+require 'bitflyer/cli/alert_notifier'
 require 'bitflyer/cli/has_http_client'
 require 'bitflyer/cli/realtime_client'
 require 'bitflyer/cli/model/position'
@@ -11,9 +13,12 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
 
   alias http_private_client persistent_http_client
 
+  ALERT_QUEUE_CAPACITY = 32
   PRICE_FRESHNESS_LIMIT = 30 # seconds
+  FEED_RETRY_DELAY = 1 # second
 
-  def initialize
+  def initialize(options = {})
+    @alert_notifier = build_alert_notifier(options)
     update_balance
   rescue *Bitflyer::Cli::PersistentHTTPClient::COMMUNICATION_ERRORS => e
     raise HasHTTPClient::AccountLookupFailed, "Failed to look up account: #{e.message}"
@@ -24,13 +29,14 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
   def run # rubocop:disable Metrics/MethodLength
     stdout = $stdout
     original_sync = stdout.sync
-    feed_worker = poller = nil
+    feed_worker = poller = alert_worker = nil
 
     Thread.handle_interrupt(Interrupt => :never) do
       stdout.sync = true
       stdout.print "\e[?25l"
       @execution = nil
       @feed = nil
+      alert_worker = start_alert_delivery if @alert_notifier
       feed_worker = start_feed
       poller = Thread.new { poll_account }
     end
@@ -40,7 +46,7 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
     # exit
   ensure
     Thread.handle_interrupt(Interrupt => :never) do
-      restore_display(feed_worker, poller, stdout, original_sync)
+      restore_display(feed_worker, poller, alert_worker, stdout, original_sync)
     end
   end
 
@@ -50,19 +56,31 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
     # The worker inherits the Interrupt mask and accepts cancellation during network I/O.
     Thread.start do
       Thread.current.report_on_exception = false
-      @feed = Bitflyer::Cli::RealtimeClient.new
+      @feed = connect_feed
       Thread.handle_interrupt(Interrupt => :on_blocking) { subscribe_to_feed(@feed) }
     rescue Interrupt
       # Stopped by the display thread.
     end
   end
 
+  def connect_feed
+    Bitflyer::Cli::RealtimeClient.new
+  rescue SocketError, SystemCallError, OpenSSL::SSL::SSLError
+    Thread.handle_interrupt(Interrupt => :on_blocking) { sleep FEED_RETRY_DELAY }
+    retry
+  end
+
   def subscribe_to_feed(feed)
     feed.disconnected = ->(_error) { @execution = nil }
-    feed.executions_fx_btc_jpy = lambda { |message|
-      price = Float(message.last&.[]('price'), exception: false)
-      @execution = [price, monotonic_time] if price&.finite? && price.positive?
-    }
+    feed.executions_fx_btc_jpy = ->(message) { message.each { |execution| record_execution(execution) } }
+  end
+
+  def record_execution(execution)
+    price = Float(execution&.[]('price'), exception: false)
+    return unless price&.finite? && price.positive?
+
+    @execution = [price, monotonic_time]
+    @alert_notifier&.check_price(price) { |message| enqueue_alert(message) }
   end
 
   def stop_workers(feed_worker, poller)
@@ -78,9 +96,16 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
     @feed&.shutdown if feed_worker
   end
 
-  def restore_display(feed_worker, poller, stdout, original_sync)
+  def restore_display(feed_worker, poller, alert_worker, stdout, original_sync)
     stop_workers(feed_worker, poller)
   ensure
+    stop_alert_delivery(alert_worker, stdout, original_sync)
+  end
+
+  def stop_alert_delivery(alert_worker, stdout, original_sync)
+    alert_worker&.kill&.join
+  ensure
+    @alert_queue = nil
     close_http_and_restore_cursor(stdout, original_sync)
   end
 
@@ -108,16 +133,52 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
 
     current_frame = frame(*inputs)
     print current_frame unless current_frame == previous_frame
+    evaluate_balance_alert(*inputs)
     [inputs, current_frame]
   end
 
   def poll_account
     loop do
       sleep 5
-      update_balance
-    rescue *Bitflyer::Cli::PersistentHTTPClient::COMMUNICATION_ERRORS
-      mark_account_stale
+      refresh_balance
     end
+  end
+
+  def refresh_balance
+    update_balance
+  rescue *Bitflyer::Cli::PersistentHTTPClient::COMMUNICATION_ERRORS
+    mark_account_stale
+  end
+
+  def build_alert_notifier(options)
+    webhook_url = options[:notify_webhook]
+    alert_price = options[:alert_price]
+    alert_balance = options[:alert_balance]
+    return if [webhook_url, alert_price, alert_balance].all?(&:nil?)
+    raise Thor::Error, '--alert-price and --alert-balance require --notify-webhook' unless webhook_url
+
+    Bitflyer::Cli::AlertNotifier.new(webhook_url: webhook_url, alert_price: alert_price, alert_balance: alert_balance)
+  rescue Bitflyer::Cli::AlertNotifier::InvalidWebhookURL
+    raise Thor::Error, '--notify-webhook must be a valid HTTP or HTTPS URL'
+  end
+
+  def start_alert_delivery
+    queue = @alert_queue = SizedQueue.new(ALERT_QUEUE_CAPACITY)
+    Thread.start { loop { @alert_notifier.deliver(queue.pop) } }
+  end
+
+  def enqueue_alert(message)
+    @alert_queue.push(message, true)
+  rescue ThreadError
+    warn 'Failed to queue alert webhook: delivery queue is full'
+  end
+
+  def evaluate_balance_alert(account_snapshot, price)
+    return unless @alert_notifier
+
+    position, balance, stale = account_snapshot
+    estimated_balance, = marked_balance(price, position, balance) if price && !stale
+    @alert_notifier.check_balance(estimated_balance) { |message| enqueue_alert(message) }
   end
 
   def update_balance
@@ -147,12 +208,17 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
   end
 
   def marked_values(price, position, balance, average)
-    profit = position.profit(price).to_i
+    estimated_balance, profit = marked_balance(price, position, balance)
     spread = position.flat? ? 0 : price.to_i - average
     <<~EOS.chomp
       Spread:   #{colored_amount(spread)}
-      Balance:  #{group_digits(balance + profit).ljust(15, ' ')} (#{colored_amount(profit)})
+      Balance:  #{group_digits(estimated_balance).ljust(15, ' ')} (#{colored_amount(profit)})
     EOS
+  end
+
+  def marked_balance(price, position, balance)
+    profit = position.profit(price).to_i
+    [balance + profit, profit]
   end
 
   def colored_amount(amount)
