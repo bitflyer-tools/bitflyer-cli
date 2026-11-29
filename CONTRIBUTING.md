@@ -30,8 +30,9 @@ To apply the formatting rules checked by CI, run:
 bundle exec rubocop --fix-layout
 ```
 
-CI runs RSpec on Ruby 3.3 with the default bundle. To run the
-coverage check used on Ruby 3.3 and 3.4, use the coverage Gemfile:
+CI runs RSpec with the default Gemfile on Ruby 3.3.14. It also runs RSpec
+with coverage on Ruby 3.3.14 and the version in `.ruby-version`. To run the
+coverage check locally, use the coverage Gemfile:
 
 ```sh
 BUNDLE_GEMFILE=gemfiles/with_coverage/Gemfile bundle install
