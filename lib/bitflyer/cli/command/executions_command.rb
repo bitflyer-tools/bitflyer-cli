@@ -7,7 +7,7 @@ require 'bitflyer/cli/has_http_client'
 require 'bitflyer/cli/persistent_http_client'
 require 'bitflyer/cli/terminal_text'
 
-class ExecutionsCommand # rubocop:disable Metrics/ClassLength
+class ExecutionsCommand
   include HasHTTPClient
 
   class LookupFailed < StandardError; end
@@ -42,40 +42,27 @@ class ExecutionsCommand # rubocop:disable Metrics/ClassLength
   end
 
   def export_csv(executions, path)
-    CSV.open(path, 'w') do |csv|
-      csv << CSV_HEADER
-      write_rows(csv, executions)
-    end
-    print_export_count(executions.size, path)
+    write_csv(path) { |csv| write_rows(csv, executions).size }
   end
 
   def export_all_csv(filters, path)
-    destination = File.symlink?(path) ? File.realdirpath(path) : path
-    count = Tempfile.create('executions-', File.dirname(destination)) do |file|
-      count = write_execution_pages(CSV.new(file), filters)
+    write_csv(path) do |csv|
+      count = 0
+      each_execution_page(filters) { |page| count += write_rows(csv, page).size }
+      count
+    end
+  end
 
+  def write_csv(path)
+    count = Tempfile.create('executions-', File.dirname(path)) do |file|
+      csv = CSV.new(file)
+      csv << CSV_HEADER
+      count = yield csv
       file.close
-      File.chmod(export_mode(destination), file.path)
-      File.rename(file.path, destination)
+      File.rename(file.path, path)
       count
     end
     print_export_count(count, path)
-  end
-
-  def export_mode(path)
-    mode = File.stat(path).mode
-    raise Errno::EACCES, path unless File.writable?(path)
-
-    mode & 0o7777
-  rescue Errno::ENOENT
-    0o666 & ~File.umask
-  end
-
-  def write_execution_pages(csv, filters)
-    csv << CSV_HEADER
-    count = 0
-    each_execution_page(filters) { |page| count += write_rows(csv, page).size }
-    count
   end
 
   def write_rows(csv, executions)

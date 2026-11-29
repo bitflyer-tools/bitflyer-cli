@@ -110,36 +110,15 @@ describe ExecutionsCommand do
           page
         end
         File.write(path, 'previous export')
+        File.chmod(0o664, path)
 
         expect { described_class.new.run(all: true, export: path) }
           .to output("Exported 99900 executions to #{path}.\n").to_stdout
+        expect(File.stat(path).mode & 0o777).to eq(0o600)
         CSV.open(path) do |csv|
           expect(csv.shift).to eq(described_class::CSV_HEADER)
           expect(csv.map { |row| row[2].to_i }).to eq(99_900.downto(1).to_a)
         end
-        expect(Dir.children(directory)).to eq(['executions.csv'])
-      end
-
-      it 'preserves the existing CSV permissions when replacing it' do
-        stub_responses(client, executions: [fill(1, '2025-01-01T00:00:00')])
-        File.write(path, 'previous export')
-        File.chmod(0o664, path)
-
-        expect { described_class.new.run(all: true, export: path) }.to output(/Exported 1 execution/).to_stdout
-        expect(File.stat(path).mode & 0o777).to eq(0o664)
-      end
-
-      it 'keeps a read-only destination and removes the temporary CSV' do
-        skip 'Root can write to read-only files' if Process.euid.zero?
-
-        stub_responses(client, executions: [fill(1, '2025-01-01T00:00:00')])
-        File.write(path, 'previous export')
-        File.chmod(0o444, path)
-        original = File.stat(path)
-
-        expect { described_class.new.run(all: true, export: path) }.to raise_error(Errno::EACCES)
-        expect(File.read(path)).to eq('previous export')
-        expect(File.stat(path)).to have_attributes(ino: original.ino, mode: original.mode)
         expect(Dir.children(directory)).to eq(['executions.csv'])
       end
 
@@ -152,24 +131,16 @@ describe ExecutionsCommand do
           File.symlink(relative_target, path)
         end
 
-        it 'updates the target CSV and preserves its permissions and the link' do
+        it 'replaces the link with a private CSV and leaves its target untouched' do
           stub_responses(client, executions: [fill(1, '2025-01-01T00:00:00')])
           File.write(target, 'previous export')
-          File.chmod(0o664, target)
 
           expect { described_class.new.run(all: true, export: path) }
             .to output("Exported 1 execution to #{path}.\n").to_stdout
-          expect(File.readlink(path)).to eq(relative_target)
-          expect(CSV.read(target).map(&:first)).to eq(['Execution time', '2025-01-01T00:00:00'])
-          expect(File.stat(target).mode & 0o777).to eq(0o664)
-        end
-
-        it 'creates a missing target and preserves the link' do
-          stub_responses(client, executions: [fill(1, '2025-01-01T00:00:00')])
-
-          expect { described_class.new.run(all: true, export: path) }.to output(/Exported 1 execution/).to_stdout
-          expect(File.readlink(path)).to eq(relative_target)
-          expect(CSV.read(target).size).to eq(2)
+          expect(File).not_to be_symlink(path)
+          expect(File.read(target)).to eq('previous export')
+          expect(CSV.read(path).map(&:first)).to eq(['Execution time', '2025-01-01T00:00:00'])
+          expect(File.stat(path).mode & 0o777).to eq(0o600)
         end
 
         it 'preserves the link and target when a later request fails' do
@@ -184,7 +155,7 @@ describe ExecutionsCommand do
         end
       end
 
-      it 'keeps the temporary CSV private and applies umask when publishing a new CSV' do
+      it 'keeps the temporary CSV private before and after publishing a new CSV' do
         previous_umask = File.umask(0o027)
         allow(client).to receive(:executions) do
           temporary_path = File.join(directory, Dir.children(directory).fetch(0))
@@ -194,7 +165,7 @@ describe ExecutionsCommand do
         end
 
         expect { described_class.new.run(all: true, export: path) }.to output(/Exported 1 execution/).to_stdout
-        expect(File.stat(path).mode & 0o777).to eq(0o640)
+        expect(File.stat(path).mode & 0o777).to eq(0o600)
       ensure
         File.umask(previous_umask)
       end
@@ -250,22 +221,42 @@ describe ExecutionsCommand do
   end
 
   describe 'with export:' do
-    it 'writes a single page as CSV instead of printing a table' do
-      fill = {
+    let(:export_fill) do
+      {
         'exec_date' => '2025-01-01T00:00:00', 'side' => 'SELL', 'price' => 30_000, 'size' => 0.01,
         'commission' => 0, 'child_order_id' => 'JOR-order', 'child_order_acceptance_id' => 'JRF-accepted'
       }
-      stub_responses(client, executions: [fill])
+    end
 
-      Dir.mktmpdir do |directory|
-        path = File.join(directory, 'executions.csv')
+    around do |example|
+      previous_umask = File.umask(0o022)
+      example.run
+    ensure
+      File.umask(previous_umask)
+    end
 
-        expect { described_class.new.run(export: path) }.to output(/Exported 1 execution to #{Regexp.escape(path)}/).to_stdout
+    { 'creates' => false, 'replaces' => true }.each do |action, existing|
+      it "#{action} a private CSV with the expected header and fill" do
+        stub_responses(client, executions: [export_fill])
 
-        expect(CSV.read(path)).to eq([
-          described_class::CSV_HEADER,
-          ['2025-01-01T00:00:00', 'SELL', '30000', '0.01', '0', 'JOR-order', 'JRF-accepted']
-        ])
+        Dir.mktmpdir do |directory|
+          path = File.join(directory, 'executions.csv')
+          if existing
+            File.write(path, "old,contents\n")
+            File.chmod(0o644, path)
+            old_inode = File.stat(path).ino
+          end
+
+          expect { described_class.new.run(export: path) }.to output("Exported 1 execution to #{path}.\n").to_stdout
+
+          stat = File.stat(path)
+          expect(stat.mode & 0o777).to eq(0o600)
+          expect(stat.ino).not_to eq(old_inode) if existing
+          expect(CSV.read(path)).to eq([
+            ['Execution time', 'Side', 'Price (JPY)', 'Size (BTC)', 'Commission', 'Child order ID', 'Acceptance ID'],
+            ['2025-01-01T00:00:00', 'SELL', '30000', '0.01', '0', 'JOR-order', 'JRF-accepted']
+          ])
+        end
       end
     end
 
