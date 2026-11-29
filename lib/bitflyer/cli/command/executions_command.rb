@@ -63,7 +63,10 @@ class ExecutionsCommand # rubocop:disable Metrics/ClassLength
   end
 
   def export_mode(path)
-    File.stat(path).mode & 0o7777
+    mode = File.stat(path).mode
+    raise Errno::EACCES, path unless File.writable?(path)
+
+    mode & 0o7777
   rescue Errno::ENOENT
     0o666 & ~File.umask
   end

@@ -129,6 +129,20 @@ describe ExecutionsCommand do
         expect(File.stat(path).mode & 0o777).to eq(0o664)
       end
 
+      it 'keeps a read-only destination and removes the temporary CSV' do
+        skip 'Root can write to read-only files' if Process.euid.zero?
+
+        stub_responses(client, executions: [fill(1, '2025-01-01T00:00:00')])
+        File.write(path, 'previous export')
+        File.chmod(0o444, path)
+        original = File.stat(path)
+
+        expect { described_class.new.run(all: true, export: path) }.to raise_error(Errno::EACCES)
+        expect(File.read(path)).to eq('previous export')
+        expect(File.stat(path)).to have_attributes(ino: original.ino, mode: original.mode)
+        expect(Dir.children(directory)).to eq(['executions.csv'])
+      end
+
       context 'when the destination is a symbolic link' do
         let(:relative_target) { 'history/fills.csv' }
         let(:target) { File.join(directory, relative_target) }
