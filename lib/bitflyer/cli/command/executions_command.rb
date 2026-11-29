@@ -6,7 +6,7 @@ require 'bitflyer/cli/has_http_client'
 require 'bitflyer/cli/persistent_http_client'
 require 'bitflyer/cli/terminal_text'
 
-class ExecutionsCommand
+class ExecutionsCommand # rubocop:disable Metrics/ClassLength
   include HasHTTPClient
 
   class LookupFailed < StandardError; end
@@ -52,10 +52,17 @@ class ExecutionsCommand
       return puts 'No executions found.' if count.zero?
 
       file.close
+      File.chmod(export_mode(path), file.path)
       File.rename(file.path, path)
       count
     end
     print_export_count(count, path)
+  end
+
+  def export_mode(path)
+    File.stat(path).mode & 0o7777
+  rescue Errno::ENOENT
+    0o666 & ~File.umask
   end
 
   def write_execution_pages(csv, filters)

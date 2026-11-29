@@ -120,6 +120,30 @@ describe ExecutionsCommand do
         expect(Dir.children(directory)).to eq(['executions.csv'])
       end
 
+      it 'preserves the existing CSV permissions when replacing it' do
+        stub_responses(client, executions: [fill(1, '2025-01-01T00:00:00')])
+        File.write(path, 'previous export')
+        File.chmod(0o664, path)
+
+        expect { described_class.new.run(all: true, export: path) }.to output(/Exported 1 execution/).to_stdout
+        expect(File.stat(path).mode & 0o777).to eq(0o664)
+      end
+
+      it 'keeps the temporary CSV private and applies umask when publishing a new CSV' do
+        previous_umask = File.umask(0o027)
+        allow(client).to receive(:executions) do
+          temporary_path = File.join(directory, Dir.children(directory).fetch(0))
+          expect(File.stat(temporary_path).mode & 0o777).to eq(0o600)
+          expect(File).not_to exist(path)
+          [fill(1, '2025-01-01T00:00:00')]
+        end
+
+        expect { described_class.new.run(all: true, export: path) }.to output(/Exported 1 execution/).to_stdout
+        expect(File.stat(path).mode & 0o777).to eq(0o640)
+      ensure
+        File.umask(previous_umask)
+      end
+
       it 'preserves the destination when the history is empty' do
         stub_responses(client, executions: [])
         File.write(path, 'previous export')
