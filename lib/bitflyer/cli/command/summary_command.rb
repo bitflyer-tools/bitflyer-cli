@@ -133,6 +133,7 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
 
     current_frame = frame(*inputs)
     print current_frame unless current_frame == previous_frame
+    evaluate_balance_alert(*inputs)
     [inputs, current_frame]
   end
 
@@ -140,7 +141,6 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
     loop do
       sleep 5
       refresh_balance
-      evaluate_balance_alert
     end
   end
 
@@ -173,11 +173,10 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
     warn 'Failed to queue alert webhook: delivery queue is full'
   end
 
-  def evaluate_balance_alert
+  def evaluate_balance_alert(account_snapshot, price)
     return unless @alert_notifier
 
-    position, balance, stale = @account_snapshot
-    price = fresh_price
+    position, balance, stale = account_snapshot
     estimated_balance, = marked_balance(price, position, balance) if price && !stale
     @alert_notifier.check_balance(estimated_balance) { |message| enqueue_alert(message) }
   end

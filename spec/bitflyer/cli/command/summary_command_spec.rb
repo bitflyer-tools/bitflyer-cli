@@ -535,25 +535,6 @@ describe SummaryCommand do
       described_class.new(notify_webhook: 'https://example.com/hook', alert_price: 1_000_000, alert_balance: 40_000)
     end
 
-    it 'uses the live price to compute the balance passed to the notifier' do
-      expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
-      command = described_class.new(notify_webhook: 'https://example.com/hook')
-      command.instance_variable_set(:@execution, [1_010_000.0, command.send(:monotonic_time)])
-
-      command.send(:evaluate_balance_alert)
-
-      expect(notifier).to have_received(:check_balance).with(51_000)
-    end
-
-    it 'passes a nil balance before any execution has arrived' do
-      expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
-      command = described_class.new(notify_webhook: 'https://example.com/hook')
-
-      command.send(:evaluate_balance_alert)
-
-      expect(notifier).to have_received(:check_balance).with(nil)
-    end
-
     {
       'an API rejection' => -> { { 'status' => -1 } },
       'a communication error' => -> { raise IOError, 'Collateral request failed' }
@@ -562,57 +543,35 @@ describe SummaryCommand do
         expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
         command = described_class.new(notify_webhook: 'https://example.com/hook')
         allow(private_client).to receive(:collateral).and_invoke(
-          -> { { 'collateral' => 50_000 } }, failed_collateral, -> { { 'collateral' => 48_000 } }
+          failed_collateral, -> { { 'collateral' => 48_000 } }
         )
         allow(command).to receive(:warn)
-        allow(command).to receive(:fresh_price).and_return(1_000_000.0, 900_000.0, 900_000.0)
-        allow(command).to receive(:sleep).with(5).and_invoke(->(_) {}, ->(_) {}, ->(_) {}, ->(_) { raise Interrupt })
+        opening_executions << [{ 'price' => 1_000_000 }]
+        fail_refresh = lambda do
+          executions_callback.last.call([{ 'price' => 900_000 }])
+          command.send(:refresh_balance)
+        end
 
         expect(notifier).to receive(:check_balance).with(50_000).ordered
         expect(notifier).to receive(:check_balance).with(nil).ordered
         expect(notifier).to receive(:check_balance).with(38_000).ordered
 
-        expect { command.send(:poll_account) }.to raise_error(Interrupt)
+        capture_stdout { run_iterations(command, fail_refresh, -> { command.send(:refresh_balance) }) }
       end
-    end
-
-    it 'evaluates balance alerts once per account refresh' do
-      expect(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
-      command = described_class.new(notify_webhook: 'https://example.com/hook')
-      opening_executions << [{ 'price' => 1_010_000 }]
-      allow(command).to receive(:start_feed).and_wrap_original { |start| start.call.tap(&:join) }
-      poller = nil
-      allow(Thread).to receive(:new) do |&poll|
-        poller = Fiber.new(&poll)
-        poller.resume
-        instance_double(Thread, kill: nil, join: nil)
-      end
-      allow(command).to receive(:sleep).with(5) { Fiber.yield }
-      expect(command).to receive(:sleep).with(0.1).exactly(2).times.and_invoke(
-        ->(_) { poller.resume },
-        ->(_) { raise Interrupt }
-      )
-
-      capture_stdout { command.run }
-
-      expect(notifier).to have_received(:check_balance).with(51_000).once
     end
   end
 
-  it 'alerts only when the displayed balance drops below the threshold' do
+  it 'alerts when the displayed balance drops below the threshold before the first account refresh' do
     command = described_class.new(notify_webhook: 'https://example.com/hook', alert_balance: 50_000)
     opening_executions << [{ 'price' => 1_000_000 }]
     allow(command).to receive(:enqueue_alert)
-    move_price = lambda do |price|
-      executions_callback.last.call([{ 'price' => price }])
-      command.send(:evaluate_balance_alert)
-    end
+    move_price = ->(price) { executions_callback.last.call([{ 'price' => price }]) }
 
     output = capture_stdout do
-      run_iterations(command, -> { move_price.call(1_000_000) }, -> { move_price.call(999_995) },
-                     -> { move_price.call(999_985) })
+      run_iterations(command, -> { move_price.call(999_995) }, -> { move_price.call(999_985) }, -> {})
     end
 
+    expect(private_client).to have_received(:collateral).once
     _, fractional_loss, whole_loss = output.split("\e[4F\e[0J").drop(1)
     expect(fractional_loss).to include('Balance:  50,000')
     expect(whole_loss).to include('Balance:  49,999')
@@ -704,6 +663,7 @@ describe SummaryCommand do
     allow(command).to receive(:render) do
       Timeout.timeout(5) do
         poll_waiting.pop
+        command.send(:redraw, nil, nil)
         poll_tick << true
         poll_waiting.pop
         executions_callback.last.call([{ 'price' => 1_010_000 }])
@@ -733,7 +693,7 @@ describe SummaryCommand do
     it 'does not build an alert notifier or evaluate alerts' do
       expect(Bitflyer::Cli::AlertNotifier).not_to receive(:new)
 
-      described_class.new.send(:evaluate_balance_alert)
+      capture_stdout { run_once(described_class.new) }
     end
   end
 
