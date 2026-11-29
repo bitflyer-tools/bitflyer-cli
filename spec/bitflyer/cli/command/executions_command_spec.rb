@@ -176,6 +176,31 @@ describe ExecutionsCommand do
         end
       end
     end
+
+    it 'leaves no CSV when a short page includes the request cursor' do
+      first_page = (101..200).reverse_each.map { |id| fill(id, '2025-01-02T00:00:00') }
+      last_page = [first_page.last, fill(100, '2025-01-01T00:00:00')]
+      allow(client).to receive(:executions).and_return(first_page)
+      allow(client).to receive(:executions).with(hash_including(before: 101)).and_return(last_page)
+
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, 'executions.csv')
+
+        expect { described_class.new.run(all: true, export: path) }
+          .to raise_error(described_class::LookupFailed, 'Could not paginate account executions.')
+        expect(Dir.children(directory)).to be_empty
+      end
+    end
+
+    it 'stops requesting pages at the request limit' do
+      stub_const('ExecutionsCommand::MAX_PAGES', 1)
+      page = (1..100).map { |id| fill(id, '2025-01-01T00:00:00') }
+      allow(client).to receive(:executions).and_return(page)
+
+      expect { described_class.new.run(all: true) }
+        .to raise_error(described_class::LookupFailed, /Exceeded the 1-page request limit/)
+      expect(client).to have_received(:executions).once
+    end
   end
 
   describe 'with export:' do

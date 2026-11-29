@@ -2,6 +2,7 @@
 
 require 'csv'
 require 'tempfile'
+require 'bitflyer/cli/before_pagination'
 require 'bitflyer/cli/has_http_client'
 require 'bitflyer/cli/persistent_http_client'
 require 'bitflyer/cli/terminal_text'
@@ -104,18 +105,14 @@ class ExecutionsCommand # rubocop:disable Metrics/ClassLength
 
   def process_execution_page(filters, before)
     page = fetch_executions(filters.merge(before: before).compact)
-    cursor = next_cursor(page, before) if page.size >= PAGE_SIZE
+    cursor = next_cursor(page, before)
     yield page
     cursor
   end
 
   def next_cursor(page, before)
-    ids = page.map { |execution| execution['id'] }
-    if ids.all? { |id| id.is_a?(Integer) && id.positive? }
-      cursor = ids.min
-      return cursor if before.nil? || cursor < before
-    end
-
+    Bitflyer::Cli::BeforePagination.next_cursor(page, before: before, page_size: PAGE_SIZE)
+  rescue Bitflyer::Cli::BeforePagination::InvalidPage
     raise LookupFailed, 'Could not paginate account executions.'
   end
 
