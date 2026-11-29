@@ -9,12 +9,13 @@ module Bitflyer
     # when a list row is enough to classify an active order and when its
     # detail must be consulted instead.
     class ActiveStopClassifier
+      STOP_TYPES = %w[STOP].freeze
       NON_STOP_TYPES = %w[LIMIT MARKET STOP_LIMIT TRAIL IFD OCO IFDOCO].freeze
 
-      def self.from_list(order, expected_side)
+      def self.from_list(order, expected_side, stop_types: STOP_TYPES)
         type, side = order.values_at('parent_order_type', 'side')
-        return :not_stop if NON_STOP_TYPES.include?(type)
-        return :ambiguous unless type == 'STOP' && %w[BUY SELL].include?(side)
+        return NON_STOP_TYPES.include?(type) ? :not_stop : :ambiguous unless stop_types.include?(type)
+        return :ambiguous unless %w[BUY SELL].include?(side)
 
         side == expected_side ? :same_side : :opposite_side
       end
@@ -30,12 +31,12 @@ module Bitflyer
         standalone_stop(parent_order_detail(order.fetch('parent_order_id')))
       end
 
-      def standalone_stop(detail)
+      def standalone_stop(detail, stop_types: STOP_TYPES)
         parameters = detail.fetch('parameters')
         return unless detail['order_method'] == 'SIMPLE' && parameters.one?
 
         parameter = parameters.first
-        parameter if parameter['product_code'] == @product_code && parameter['condition_type'] == 'STOP'
+        parameter if parameter['product_code'] == @product_code && stop_types.include?(parameter['condition_type'])
       end
 
       def parent_order_detail(order_id)
