@@ -47,12 +47,10 @@ module Bitflyer
       end
 
       desc 'executions', 'show recent account executions for FX_BTC_JPY'
-      method_option :child_order_id, type: :string, lazy_default: '',
-                                     desc: 'Child order ID from open_orders'
+      method_option :child_order_id, type: :string, lazy_default: '', desc: 'Child order ID from open_orders'
       method_option :child_order_acceptance_id, type: :string, lazy_default: '',
                                                 desc: 'Child order acceptance ID from TWAP output'
-      method_option :all, type: :boolean, default: false,
-                          desc: 'Page through the full execution history instead of the latest page'
+      method_option :all, type: :boolean, default: false, desc: 'Page through the full execution history'
       method_option :export, type: :string, lazy_default: '', banner: 'PATH',
                              desc: 'Write executions as CSV to PATH instead of printing a table'
       def executions
@@ -103,8 +101,11 @@ module Bitflyer
       end
 
       desc 'summary', 'show current balance information'
+      method_option :notify_webhook, type: :string, desc: 'Webhook URL to notify on alert crossings'
+      method_option :alert_price, type: :numeric, banner: 'price', desc: 'Notify when price crosses this value'
+      method_option :alert_balance, type: :numeric, banner: 'balance', desc: 'Notify when balance drops below this'
       def summary
-        SummaryCommand.new.run
+        SummaryCommand.new(options).run
       end
 
       private
