@@ -62,15 +62,19 @@ module Bitflyer
         detail = @classifier.parent_order_detail(order.fetch('parent_order_id'))
         return verify_ifdoco!(order, offset_side, detail) if detail['order_method'] == 'IFDOCO'
 
-        parameter = @classifier.standalone_stop(detail, stop_types: PROTECTIVE_STOP_TYPES)
-        return false unless parameter
-
-        side = parameter['side']
-        unless %w[BUY SELL].include?(side)
-          raise Thor::Error, "Could not verify active protective stops: unknown side#{order_identifier(order)}."
+        if PROTECTIVE_STOP_TYPES.include?(order['parent_order_type']) && detail['parameters'].empty?
+          raise Thor::Error, "Could not verify active protective stops: missing parameters#{order_identifier(order)}."
         end
 
-        side == offset_side
+        parameter = @classifier.standalone_stop(detail, stop_types: PROTECTIVE_STOP_TYPES)
+        parameter ? verified_side(parameter, order) == offset_side : false
+      end
+
+      def verified_side(parameter, order)
+        side = parameter['side']
+        return side if %w[BUY SELL].include?(side)
+
+        raise Thor::Error, "Could not verify active protective stops: unknown side#{order_identifier(order)}."
       end
 
       def verify_ifdoco!(order, offset_side, detail = nil)
