@@ -48,13 +48,22 @@ bitflyer summary
 
 Press `Ctrl+C` to exit the live display.
 
-Add `--notify-webhook URL` with `--alert-price PRICE` and/or
+Add `--notify-webhook-file PATH` with `--alert-price PRICE` and/or
 `--alert-balance BALANCE` to post a Slack/Discord-compatible webhook
 notification when the live price or the estimated balance crosses that
 value, without needing to keep the terminal in view.
 
+Create a private file for the webhook URL.
+
 ```sh
-bitflyer summary --notify-webhook https://hooks.slack.com/services/... --alert-price 10000000 --alert-balance 50000
+(umask 077; touch "$HOME/.bitflyer-webhook")
+chmod 600 "$HOME/.bitflyer-webhook"
+```
+
+Open the file in an editor and save the webhook URL on a single line. Then run:
+
+```sh
+bitflyer summary --notify-webhook-file "$HOME/.bitflyer-webhook" --alert-price 10000000 --alert-balance 50000
 ```
 
 See [Getting started](docs/getting-started.md) for a walkthrough of the

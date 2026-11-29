@@ -63,9 +63,10 @@ describe Bitflyer::Cli::Runner do
 
   it 'passes alert options to summary' do
     allow(SummaryCommand).to receive(:new).and_return(command)
-    start('summary', '--notify-webhook=https://example.com/hook', '--alert-price=1000000', '--alert-balance=40000')
+    start('summary', '--notify-webhook-file', '/path with spaces/webhook', '--alert-price=1000000', '--alert-balance=40000')
     expect(SummaryCommand).to have_received(:new).with(
-      hash_including('notify_webhook' => 'https://example.com/hook', 'alert_price' => 1_000_000, 'alert_balance' => 40_000)
+      hash_including('notify_webhook_file' => '/path with spaces/webhook', 'alert_price' => 1_000_000,
+                     'alert_balance' => 40_000)
     )
     expect(command).to have_received(:run).with(no_args)
   end
