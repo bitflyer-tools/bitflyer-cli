@@ -15,6 +15,7 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
 
   ALERT_QUEUE_CAPACITY = 32
   PRICE_FRESHNESS_LIMIT = 30 # seconds
+  FEED_RETRY_DELAY = 1 # second
 
   def initialize(options = {})
     @alert_notifier = build_alert_notifier(options)
@@ -55,11 +56,18 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
     # The worker inherits the Interrupt mask and accepts cancellation during network I/O.
     Thread.start do
       Thread.current.report_on_exception = false
-      @feed = Bitflyer::Cli::RealtimeClient.new
+      @feed = connect_feed
       Thread.handle_interrupt(Interrupt => :on_blocking) { subscribe_to_feed(@feed) }
     rescue Interrupt
       # Stopped by the display thread.
     end
+  end
+
+  def connect_feed
+    Bitflyer::Cli::RealtimeClient.new
+  rescue SocketError, SystemCallError, OpenSSL::SSL::SSLError
+    Thread.handle_interrupt(Interrupt => :on_blocking) { sleep FEED_RETRY_DELAY }
+    retry
   end
 
   def subscribe_to_feed(feed)
