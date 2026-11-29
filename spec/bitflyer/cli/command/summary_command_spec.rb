@@ -542,7 +542,7 @@ describe SummaryCommand do
 
       command.send(:evaluate_balance_alert)
 
-      expect(notifier).to have_received(:check_balance).with(51_000.to_d)
+      expect(notifier).to have_received(:check_balance).with(51_000)
     end
 
     it 'passes a nil balance before any execution has arrived' do
@@ -568,9 +568,9 @@ describe SummaryCommand do
         allow(command).to receive(:fresh_price).and_return(1_000_000.0, 900_000.0, 900_000.0)
         allow(command).to receive(:sleep).with(5).and_invoke(->(_) {}, ->(_) {}, ->(_) {}, ->(_) { raise Interrupt })
 
-        expect(notifier).to receive(:check_balance).with(50_000.to_d).ordered
+        expect(notifier).to receive(:check_balance).with(50_000).ordered
         expect(notifier).to receive(:check_balance).with(nil).ordered
-        expect(notifier).to receive(:check_balance).with(38_000.to_d).ordered
+        expect(notifier).to receive(:check_balance).with(38_000).ordered
 
         expect { command.send(:poll_account) }.to raise_error(Interrupt)
       end
@@ -595,8 +595,29 @@ describe SummaryCommand do
 
       capture_stdout { command.run }
 
-      expect(notifier).to have_received(:check_balance).with(51_000.to_d).once
+      expect(notifier).to have_received(:check_balance).with(51_000).once
     end
+  end
+
+  it 'alerts only when the displayed balance drops below the threshold' do
+    command = described_class.new(notify_webhook: 'https://example.com/hook', alert_balance: 50_000)
+    opening_executions << [{ 'price' => 1_000_000 }]
+    allow(command).to receive(:enqueue_alert)
+    move_price = lambda do |price|
+      executions_callback.last.call([{ 'price' => price }])
+      command.send(:evaluate_balance_alert)
+    end
+
+    output = capture_stdout do
+      run_iterations(command, -> { move_price.call(1_000_000) }, -> { move_price.call(999_995) },
+                     -> { move_price.call(999_985) })
+    end
+
+    _, fractional_loss, whole_loss = output.split("\e[4F\e[0J").drop(1)
+    expect(fractional_loss).to include('Balance:  50,000')
+    expect(whole_loss).to include('Balance:  49,999')
+    expect(command).to have_received(:enqueue_alert).with('Balance alert: 49999 dropped below 50000').once
+    expect(command).to have_received(:enqueue_alert).once
   end
 
   it 'delivers both price crossings from a batch before the next account refresh' do

@@ -178,7 +178,7 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
 
     position, balance, stale = @account_snapshot
     price = fresh_price
-    estimated_balance = balance + position.profit(price) if price && !stale
+    estimated_balance, = marked_balance(price, position, balance) if price && !stale
     @alert_notifier.check_balance(estimated_balance) { |message| enqueue_alert(message) }
   end
 
@@ -209,12 +209,17 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
   end
 
   def marked_values(price, position, balance, average)
-    profit = position.profit(price).to_i
+    estimated_balance, profit = marked_balance(price, position, balance)
     spread = position.flat? ? 0 : price.to_i - average
     <<~EOS.chomp
       Spread:   #{colored_amount(spread)}
-      Balance:  #{group_digits(balance + profit).ljust(15, ' ')} (#{colored_amount(profit)})
+      Balance:  #{group_digits(estimated_balance).ljust(15, ' ')} (#{colored_amount(profit)})
     EOS
+  end
+
+  def marked_balance(price, position, balance)
+    profit = position.profit(price).to_i
+    [balance + profit, profit]
   end
 
   def colored_amount(amount)
