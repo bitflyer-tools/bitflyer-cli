@@ -27,5 +27,5 @@ need to look up a filled or canceled order, check your order history on bitFlyer
 Connection failures, HTTP 408 responses, and HTTP 5xx responses can leave the
 outcome of `cancel_order` unknown. Run `bitflyer open_orders` again and look for
 the ID in the relevant section before retrying. If you need to confirm the
-final state, check the order on bitFlyer. The CLI lists only active orders and
-uses the exchange's default result limit.
+final state, check the order on bitFlyer. The CLI lists only active orders. The
+child order list uses the exchange's default result limit.
