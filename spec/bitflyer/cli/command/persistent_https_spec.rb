@@ -154,11 +154,12 @@ describe 'Persistent exchange HTTPS' do
       expect_signed_request(@server.requests[1])
     end
 
-    it 'sends only the ticker GET for an IFDOCO dry run without credentials' do
+    it 'uses the standalone public client for the IFDOCO dry-run ticker' do
       allow(ENV).to receive(:fetch).and_call_original
       allow(ENV).to receive(:fetch).with('BITFLYER_API_KEY', nil).and_return(nil)
       allow(ENV).to receive(:fetch).with('BITFLYER_API_SECRET', nil).and_return(nil)
       start_server { [{ ltp: 1_000_000 }, false] }
+      expect(Bitflyer).to receive(:http_public_client).and_call_original
 
       expect { Bitflyer::Cli::Runner.start(%w[ifdoco_by_range -a 0.01 -t buy -r 10000 -p 60 --dry-run]) }
         .to output(/IFDOCO dry run/).to_stdout
