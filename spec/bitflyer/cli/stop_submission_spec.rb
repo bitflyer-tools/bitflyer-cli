@@ -9,7 +9,7 @@ describe Bitflyer::Cli::StopSubmission, :stop_state do
     it "reads an existing #{value.inspect} record" do
       File.write(submission.path, value)
 
-      expect(submission.pending).to eq(value)
+      expect(submission.pending).to eq([value.delete_prefix('completed:'), nil, value.start_with?('completed:')])
     end
   end
 end

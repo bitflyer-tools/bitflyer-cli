@@ -5,6 +5,7 @@ require 'bitflyer/cli/active_stop_classifier'
 require 'bitflyer/cli/parent_order_lookup'
 require 'bitflyer/cli/persistent_http_client'
 require 'bitflyer/cli/stop_submission'
+require 'bitflyer/cli/stop_submission_record'
 require 'bitflyer/cli/terminal_text'
 
 module Bitflyer
@@ -37,8 +38,8 @@ module Bitflyer
         SubmissionStateDirectory.prepare(directory)
         Dir.children(directory).grep(/\A[0-9a-f]{64}\z/).each do |name|
           path = File.join(directory, name)
-          value = File.read(path, mode: File::RDONLY | File::NOFOLLOW)
-          next unless value.strip.empty? || value == StopSubmission::UNVERIFIED
+          value = StopSubmissionRecord.read_file(path)
+          next unless value && StopSubmissionRecord.parse(value).first == StopSubmissionRecord::UNVERIFIED
 
           raise Thor::Error, 'A protective stop submission is unverified. Reconcile it before counter trading. ' \
                              "Submission record: #{TerminalText.escape(path)}"

@@ -104,7 +104,7 @@ stop already covers the same market and closing side, the CLI reports the
 conflicting parent order IDs and exits with status 1 without submitting a stop.
 
 Runs on the same machine and OS account coordinate when they use the same API
-key and stop parameters. The CLI tracks accepted stops in a local submission
+key, market, and closing side. The CLI tracks accepted stops in a local submission
 record. It stores records under
 `$XDG_STATE_HOME/bitflyer-cli/stops` (default `~/.local/state/bitflyer-cli/stops`).
 If a connection error, HTTP 5xx response, or conflicting acceptance and error
@@ -118,11 +118,17 @@ When upgrading from a version that uses one lock file per stop, finish all
 running `stop_by_range` commands before using the new version. You can then
 remove the older lock files whose names are a SHA-256 digest followed by `.lock`.
 
-The CLI retains a completed stop's record so that a stale position snapshot
-cannot trigger a duplicate order with the same parameters. If a new position
-needs a stop with those same parameters, verify the new position and the old
+The CLI retains a completed stop's record even when it accepts a stop with
+different parameters, so a stale position snapshot cannot trigger a duplicate
+order with the same parameters. If a new position needs a stop with those same
+parameters, verify the new position and the old
 stop's completion in bitFlyer, then remove the completed record at the path
-shown by the CLI while no `stop_by_range` commands are running.
+shown by the CLI while no `stop_by_range` commands are running. A completed
+record with a different trigger price or size allows a new stop after the
+active-order and position checks pass. Older records without stop parameters
+require manual reconciliation if the stop completed. Confirm the old order and
+the current position in bitFlyer before removing the record at the reported path
+while no `stop_by_range` commands are running.
 
 When reconciling a recorded acceptance ID, the CLI makes up to 10 requests
 across terminal parent-order states. If a communication error interrupts the
