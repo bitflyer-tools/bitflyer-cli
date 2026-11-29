@@ -129,6 +129,47 @@ describe ExecutionsCommand do
         expect(File.stat(path).mode & 0o777).to eq(0o664)
       end
 
+      context 'when the destination is a symbolic link' do
+        let(:relative_target) { 'history/fills.csv' }
+        let(:target) { File.join(directory, relative_target) }
+
+        before do
+          Dir.mkdir(File.dirname(target))
+          File.symlink(relative_target, path)
+        end
+
+        it 'updates the target CSV and preserves its permissions and the link' do
+          stub_responses(client, executions: [fill(1, '2025-01-01T00:00:00')])
+          File.write(target, 'previous export')
+          File.chmod(0o664, target)
+
+          expect { described_class.new.run(all: true, export: path) }
+            .to output("Exported 1 execution to #{path}.\n").to_stdout
+          expect(File.readlink(path)).to eq(relative_target)
+          expect(CSV.read(target).map(&:first)).to eq(['Execution time', '2025-01-01T00:00:00'])
+          expect(File.stat(target).mode & 0o777).to eq(0o664)
+        end
+
+        it 'creates a missing target and preserves the link' do
+          stub_responses(client, executions: [fill(1, '2025-01-01T00:00:00')])
+
+          expect { described_class.new.run(all: true, export: path) }.to output(/Exported 1 execution/).to_stdout
+          expect(File.readlink(path)).to eq(relative_target)
+          expect(CSV.read(target).size).to eq(2)
+        end
+
+        it 'preserves the link and target when a later request fails' do
+          allow(client).to receive(:executions).and_return(first_page)
+          allow(client).to receive(:executions).with(hash_including(before: 101)).and_raise(Net::ReadTimeout)
+          File.write(target, 'previous export')
+
+          expect { described_class.new.run(all: true, export: path) }.to raise_error(described_class::LookupFailed)
+          expect(File.readlink(path)).to eq(relative_target)
+          expect(File.read(target)).to eq('previous export')
+          expect(Dir.children(File.dirname(target))).to eq(['fills.csv'])
+        end
+      end
+
       it 'keeps the temporary CSV private and applies umask when publishing a new CSV' do
         previous_umask = File.umask(0o027)
         allow(client).to receive(:executions) do
