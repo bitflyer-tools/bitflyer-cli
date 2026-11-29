@@ -626,6 +626,48 @@ describe SummaryCommand do
       .to output("Failed to send alert webhook: Net::HTTPClientException\n").to_stderr
   end
 
+  it 'keeps processing prices and rendering during queue overflow with a full stderr pipe' do
+    options = { webhook_url: 'https://example.com/hook', alert_price: 1_000_000, alert_balance: 50_000 }
+    notifier = Bitflyer::Cli::AlertNotifier.new(**options)
+    allow(Bitflyer::Cli::AlertNotifier).to receive(:new).and_return(notifier)
+    command = described_class.new(notify_webhook: options[:webhook_url])
+    opening_executions << [{ 'price' => 990_000 }, { 'price' => 1_000_000 }]
+    allow(command).to receive(:start_feed).and_wrap_original { |start| start.call.tap(&:join) }
+    allow(command).to receive(:sleep).with(5) { Thread.stop }
+
+    delivery_started = Queue.new
+    release_delivery = Queue.new
+    allow(notifier).to receive(:deliver) do
+      delivery_started << true
+      release_delivery.pop
+    end
+
+    with_full_stderr do |stderr_reader|
+      expect(command).to receive(:sleep).with(0.1).twice.and_invoke(
+        lambda do |_|
+          delivery_started.pop
+          batch = Array.new(SummaryCommand::ALERT_QUEUE_CAPACITY + 1) do |index|
+            { 'price' => index.even? ? 990_000 : 1_000_000 }
+          end
+          feed_reader = Thread.start { executions_callback.last.call(batch) }
+          begin
+            feed_reader.value
+          ensure
+            feed_reader.kill.join
+          end
+        end,
+        lambda do |_|
+          release_delivery << true
+          expect(stderr_reader.gets).to end_with("Dropped 2 alert webhook notification(s): delivery queue is full\n")
+          raise Interrupt
+        end
+      )
+
+      output = capture_stdout { Timeout.timeout(5) { command.run } }
+      expect(output).to include('Current:  1,000,000', 'Current:  990,000', 'Balance:  49,000')
+    end
+  end
+
   it 'refreshes the balance during a blocked webhook request and delivers the next alert after invalid gzip' do
     command = described_class.new(
       notify_webhook: 'https://example.com/hook', alert_price: 1_010_000, alert_balance: 45_000
@@ -753,6 +795,19 @@ describe SummaryCommand do
   ensure
     $stdout = original
     writer.close unless writer.closed?
+    reader.close
+  end
+
+  def with_full_stderr
+    original = $stderr
+    reader, writer = IO.pipe
+    $stderr = writer
+    nil while writer.write_nonblock('x' * 4096, exception: false) != :wait_writable
+    nil while writer.write_nonblock('x', exception: false) != :wait_writable
+    yield reader
+  ensure
+    $stderr = original
+    writer.close
     reader.close
   end
 end
