@@ -215,6 +215,16 @@ describe CounterTradeCommand, :stop_state do
           expect(private_client).not_to have_received(:send_child_order)
         end
 
+        it 'reports the parent order ID and blocks when the detail omits the condition type' do
+          stub_responses(private_client, parent_orders: [entry.except('side')],
+                                         parent_order: { 'order_method' => 'SIMPLE', 'parameters' => [
+                                           parameter.except('condition_type').merge('side' => 'BUY')
+                                         ] })
+
+          expect { run_command }.to raise_error(Thor::Error, /Could not verify active protective stops.*JCO-conditional/)
+          expect(private_client).not_to have_received(:send_child_order)
+        end
+
         it 'reports the parent order ID and blocks when the detail has no parameters' do
           stub_responses(private_client, parent_orders: [entry.except('side')],
                                          parent_order: { 'order_method' => 'SIMPLE', 'parameters' => [] })

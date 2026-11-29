@@ -36,7 +36,9 @@ module Bitflyer
         return unless detail['order_method'] == 'SIMPLE' && parameters.one?
 
         parameter = parameters.first
-        parameter if parameter['product_code'] == @product_code && stop_types.include?(parameter['condition_type'])
+        return unless parameter.is_a?(Hash) && parameter['product_code'] == @product_code
+
+        parameter if stop_types.include?(parameter['condition_type'])
       end
 
       def parent_order_detail(order_id)

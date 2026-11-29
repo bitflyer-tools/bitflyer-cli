@@ -60,11 +60,15 @@ module Bitflyer
 
       def protective_stop_from_detail?(order, offset_side)
         detail = @classifier.parent_order_detail(order.fetch('parent_order_id'))
-        return verify_ifdoco!(order, offset_side, detail) if detail['order_method'] == 'IFDOCO'
+        type = order['parent_order_type']
+        if PROTECTIVE_STOP_TYPES.include?(type)
+          parameter = @classifier.standalone_stop(detail, stop_types: [type])
+          return verified_side(parameter, order) == offset_side if parameter
 
-        if PROTECTIVE_STOP_TYPES.include?(order['parent_order_type']) && detail['parameters'].empty?
-          raise Thor::Error, "Could not verify active protective stops: missing parameters#{order_identifier(order)}."
+          raise Thor::Error, "Could not verify active protective stops: unknown order type#{order_identifier(order)}."
         end
+
+        return verify_ifdoco!(order, offset_side, detail) if detail['order_method'] == 'IFDOCO'
 
         parameter = @classifier.standalone_stop(detail, stop_types: PROTECTIVE_STOP_TYPES)
         parameter ? verified_side(parameter, order) == offset_side : false
