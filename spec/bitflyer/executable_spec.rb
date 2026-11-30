@@ -410,19 +410,21 @@ describe 'bitflyer executable', :stop_state, :counter_trade_state do
     'missing/fills.csv' => [Errno::ENOENT, []],
     'fills.csv' => [Errno::EISDIR, ['fills.csv']]
   }.each do |path, (cause, entries)|
-    it "reports #{cause} for an invalid execution CSV destination without leaving a temporary file" do
-      stub_responses(stub_persistent_client, executions: [])
+    { 'single-page' => [], 'full-history' => ['--all'] }.each do |mode, options|
+      it "reports #{cause} for an invalid #{mode} CSV destination without leaving a temporary file" do
+        stub_responses(stub_persistent_client, executions: [])
 
-      Dir.mktmpdir do |directory|
-        entries.each { |entry| Dir.mkdir(File.join(directory, entry)) }
-        destination = File.join(directory, path)
-        diagnostic = /\ACould not export executions to #{Regexp.escape(destination)}: #{Regexp.escape(cause.new.message)}[^\n]*\n\z/
+        Dir.mktmpdir do |directory|
+          entries.each { |entry| Dir.mkdir(File.join(directory, entry)) }
+          destination = File.join(directory, path)
+          diagnostic = /\ACould not export executions to #{Regexp.escape(destination)}: #{Regexp.escape(cause.new.message)}[^\n]*\n\z/
 
-        expect do
-          expect { run_cli('executions', '--export', destination) }
-            .to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
-        end.to output(diagnostic).to_stderr.and output('').to_stdout
-        expect(Dir.children(directory)).to eq(entries)
+          expect do
+            expect { run_cli('executions', *options, '--export', destination) }
+              .to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
+          end.to output(diagnostic).to_stderr.and output('').to_stdout
+          expect(Dir.children(directory)).to eq(entries)
+        end
       end
     end
   end

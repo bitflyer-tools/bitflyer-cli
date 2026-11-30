@@ -21,11 +21,10 @@ class ExecutionsCommand
   FIELDS = %w[exec_date side price size commission child_order_id child_order_acceptance_id].freeze
 
   def run(child_order_id: nil, child_order_acceptance_id: nil, all: false, export: nil)
-    if child_order_id && child_order_acceptance_id
-      raise LookupFailed, 'Specify only one of --child-order-id and --child-order-acceptance-id.'
-    end
-
     filters = { child_order_id: child_order_id, child_order_acceptance_id: child_order_acceptance_id }.compact
+    raise LookupFailed, 'Specify only one of --child-order-id and --child-order-acceptance-id.' if filters.size > 1
+    return export_all_csv(filters, export) if all && export
+
     executions = all ? fetch_all_executions(filters) : fetch_executions(filters)
     return export_csv(executions, export) if export
 
@@ -44,21 +43,38 @@ class ExecutionsCommand
   end
 
   def export_csv(executions, path)
-    write_csv(executions, path)
-    puts "Exported #{executions.size} execution#{'s' unless executions.size == 1} to #{path}."
+    count = write_csv(path) { |csv| write_rows(csv, executions).size }
+    print_export_count(count, path)
   end
 
-  def write_csv(executions, path)
+  def export_all_csv(filters, path)
+    count = write_csv(path) do |csv|
+      total = 0
+      each_execution_page(filters) { |page| total += write_rows(csv, page).size }
+      total
+    end
+    print_export_count(count, path)
+  end
+
+  def write_csv(path)
     Tempfile.create('executions-', File.dirname(path)) do |file|
       csv = CSV.new(file)
       csv << CSV_HEADER
-      executions.each { |execution| csv << execution.values_at(*FIELDS) }
+      count = yield csv
       file.close
       File.rename(file.path, path)
+      count
     end
   rescue SystemCallError, IOError => e
-    message = "Could not export executions to #{path}: #{e.message}"
-    raise ExportFailed, Bitflyer::Cli::TerminalText.escape(message.scrub)
+    raise ExportFailed, Bitflyer::Cli::TerminalText.escape("Could not export executions to #{path}: #{e.message}".scrub)
+  end
+
+  def write_rows(csv, executions)
+    executions.each { |execution| csv << execution.values_at(*FIELDS) }
+  end
+
+  def print_export_count(count, path)
+    puts "Exported #{count} execution#{'s' unless count == 1} to #{path}."
   end
 
   def fetch_executions(filters)
@@ -70,14 +86,24 @@ class ExecutionsCommand
 
   def fetch_all_executions(filters)
     executions = []
+    each_execution_page(filters) { |page| executions.concat(page) }
+    executions
+  end
+
+  def each_execution_page(filters, &block)
     before = nil
     MAX_PAGES.times do
-      page = fetch_executions(filters.merge(before: before).compact)
-      before = next_cursor(page, before)
-      executions.concat(page)
-      return executions unless before
+      before = process_execution_page(filters, before, &block)
+      return unless before
     end
     raise LookupFailed, "Could not list executions. Exceeded the #{MAX_PAGES}-page request limit."
+  end
+
+  def process_execution_page(filters, before)
+    page = fetch_executions(filters.merge(before: before).compact)
+    cursor = next_cursor(page, before)
+    yield page
+    cursor
   end
 
   def next_cursor(page, before)
