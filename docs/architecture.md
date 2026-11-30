@@ -47,9 +47,18 @@ temporary file in the same directory, `fsync`s it, renames it into place, and th
 record.
 
 - [`StopSubmission`](../lib/bitflyer/cli/stop_submission.rb) backs `stop_by_range`. Its
-  `synchronize` locks one of 64 persistent `slot-*.lock` files keyed by a SHA-256 digest
-  of the API key and stop parameters, and its record stores the acceptance ID (or
-  `unverified`, or a `completed:`-prefixed ID) under the same key.
+  primary record is named by a SHA-256 digest of the API key, product code, condition
+  type, and closing side. The digest modulo 64 selects one of 64 persistent
+  `slot-*.lock` files. Changing the range (and thus the trigger price) or size leaves
+  the primary record path and lock slot unchanged. The record stores the trigger price,
+  size, and acceptance ID (or `unverified`, or a `completed:`-prefixed ID).
+  When reconciliation finds a completed record whose trigger price or size differs
+  from the current request, it writes the record to a path formed by appending
+  `.completed-<digest>` to the primary path, using a digest of the original trigger
+  price and size. It then removes the primary record. When the primary path is clear,
+  reconciliation checks the archive for the requested trigger price and size before
+  allowing a new submission. This keeps the original parameters blocked even after
+  a different stop has used the primary path.
   [`ActiveStopLookup`](../lib/bitflyer/cli/active_stop_lookup.rb) and
   [`StopOrderMatcher`](../lib/bitflyer/cli/stop_order_matcher.rb) check active parent
   orders before submission to find an existing matching stop or a conflicting one.
