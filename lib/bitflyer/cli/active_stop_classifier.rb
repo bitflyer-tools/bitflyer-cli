@@ -33,20 +33,39 @@ module Bitflyer
 
       def standalone_stop(detail, stop_types: STOP_TYPES)
         parameters = detail.fetch('parameters')
-        return unless detail['order_method'] == 'SIMPLE' && parameters.one?
+        return unless detail['order_method'] == 'SIMPLE' && parameters.size == 1
 
         parameter = parameters.first
-        return unless parameter.is_a?(Hash) && parameter['product_code'] == @product_code
-
-        parameter if stop_types.include?(parameter['condition_type'])
+        parameter if stop_for_product?(parameter, stop_types)
       end
 
       def parent_order_detail(order_id)
         detail = @client.parent_order(parent_order_id: order_id)
-        return detail if detail.is_a?(Hash) && detail['parameters'].is_a?(Array)
+        return detail if valid_detail?(detail)
 
         escaped_id = TerminalText.escape(order_id.to_s)
         raise ParentOrderLookup::LookupFailed, "Failed to look up parent order #{escaped_id}: #{detail.inspect}"
+      end
+
+      private
+
+      def valid_detail?(detail)
+        return false unless detail.is_a?(Hash) && detail['parameters'].is_a?(Array)
+
+        detail['order_method'] != 'SIMPLE' || valid_simple_parameters?(detail.fetch('parameters'))
+      end
+
+      def valid_simple_parameters?(parameters)
+        parameter = parameters.first
+        return false unless parameters.size == 1 && parameter.is_a?(Hash)
+        return false unless parameter.values_at('product_code', 'condition_type').all?(String)
+
+        !stop_for_product?(parameter, STOP_TYPES) || %w[BUY SELL].include?(parameter['side'])
+      end
+
+      def stop_for_product?(parameter, stop_types)
+        parameter.is_a?(Hash) && parameter['product_code'] == @product_code &&
+          stop_types.include?(parameter['condition_type'])
       end
     end
   end
