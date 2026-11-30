@@ -86,6 +86,8 @@ module Bitflyer
 
         def send_request(request)
           @session.http(@uri).request(request)
+        rescue Net::HTTPRetriableError, Net::HTTPClientException, Net::HTTPFatalError => e
+          raise Net::HTTPBadResponse, "HTTPS proxy tunnel failed (status #{e.response.code})"
         rescue Zlib::Error
           raise Net::HTTPBadResponse, 'Could not decompress HTTP response'
         end
