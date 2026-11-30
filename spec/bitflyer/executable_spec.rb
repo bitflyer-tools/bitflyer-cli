@@ -785,6 +785,28 @@ describe 'bitflyer executable', :stop_state, :counter_trade_state do
         .with(an_object_having_attributes(path: '/v1/me/sendchildorder')).once
     end
 
+    {
+      'the order is still active' => { 'child_order_state' => 'ACTIVE' },
+      'the acceptance ID differs' => { 'child_order_acceptance_id' => 'JRF-other' },
+      'the executed size is invalid' => { 'executed_size' => 'unknown' }
+    }.each do |reason, fields|
+      it "blocks another offset when #{reason}" do
+        order = { 'child_order_acceptance_id' => acceptance_id, 'child_order_state' => 'COMPLETED',
+                  'executed_size' => 0.2 }.merge(fields)
+        stub_order_lookup(order_response(200, [order]))
+        path = File.join(@counter_trade_state_directory, 'FX_BTC_JPY.json')
+        record = File.read(path)
+
+        expect do
+          expect { run_cli('counter_trade') }.to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
+        end.to output(/#{acceptance_id}.*awaiting reconciliation.*Record: #{Regexp.escape(path)}/m)
+          .to_stderr.and output('').to_stdout
+        expect(File.read(path)).to eq(record)
+        expect(transport).to have_received(:request)
+          .with(an_object_having_attributes(path: '/v1/me/sendchildorder')).once
+      end
+    end
+
     it 'requires manual reconciliation when the order is absent from a successful empty lookup' do
       stub_order_lookup(order_response(200, []))
 
