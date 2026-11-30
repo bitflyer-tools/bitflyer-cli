@@ -177,13 +177,29 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
 
   def start_alert_delivery
     queue = @alert_queue = SizedQueue.new(ALERT_QUEUE_CAPACITY)
-    Thread.start { loop { @alert_notifier.deliver(queue.pop) } }
+    @alert_drop_lock = Mutex.new
+    @dropped_alerts = 0
+    Thread.start do
+      loop do
+        @alert_notifier.deliver(queue.pop)
+        report_dropped_alerts
+      end
+    end
   end
 
   def enqueue_alert(message)
     @alert_queue.push(message, true)
   rescue ThreadError
-    warn 'Failed to queue alert webhook: delivery queue is full'
+    @alert_drop_lock.synchronize { @dropped_alerts += 1 }
+  end
+
+  def report_dropped_alerts
+    dropped = @alert_drop_lock.synchronize do
+      count = @dropped_alerts
+      @dropped_alerts = 0
+      count
+    end
+    warn "Dropped #{dropped} alert webhook notification(s): delivery queue is full" if dropped.positive?
   end
 
   def evaluate_balance_alert(account_snapshot, price)
