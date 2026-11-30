@@ -13,8 +13,8 @@ This market uses `FX_BTC_JPY` as its API product code.
 ## Features
 
 - Monitor the live execution price, net position, and estimated account balance.
-- Get a Slack/Discord-compatible webhook notification when a watched price or
-  balance threshold is crossed.
+- Get a Slack/Discord-compatible webhook notification on every price threshold
+  crossing in either direction and every downward balance threshold crossing.
 - Review active orders and recent fills, and request order cancellations.
 - Place limit orders at the best price on the order book, schedule TWAP slices,
   and submit range-based stop and IFDOCO orders.
@@ -25,8 +25,19 @@ This market uses `FX_BTC_JPY` as its API product code.
 
 Requires Ruby 3.3 or later.
 
+Install the published gem from RubyGems.org:
+
 ```sh
 gem install bitflyer-cli
+```
+
+To use commands documented here that are still awaiting a gem release, check out
+this repository and run these commands from its root:
+
+```sh
+gem build bitflyer-cli.gemspec --output bitflyer-cli-local.gem
+gem install ./bitflyer-cli-local.gem
+bitflyer help
 ```
 
 ## Quick start
@@ -50,8 +61,9 @@ Press `Ctrl+C` to exit the live display.
 
 Add `--notify-webhook URL` with `--alert-price PRICE` and/or
 `--alert-balance BALANCE` to post a Slack/Discord-compatible webhook
-notification when the live price or the estimated balance crosses that
-value, without needing to keep the terminal in view.
+notification each time the live price rises to or above its threshold or
+falls back below it. The estimated balance triggers a notification each time it
+drops from at or above its threshold to below it.
 
 ```sh
 bitflyer summary --notify-webhook https://hooks.slack.com/services/... --alert-price 10000000 --alert-balance 50000
@@ -105,6 +117,8 @@ Runs on the same machine and OS account coordinate when they use the same API
 key, market, and closing side. The CLI tracks accepted stops in a local submission
 record. It stores records under
 `$XDG_STATE_HOME/bitflyer-cli/stops` (default `~/.local/state/bitflyer-cli/stops`).
+If a previously accepted stop is still awaiting confirmation, the retry shows its
+acceptance ID and recorded trigger price and size, when available.
 If a connection error, HTTP 5xx response, or conflicting acceptance and error
 fields leave acceptance unverified, the CLI exits with status 1 and prints the
 submission record's path. While acceptance remains unverified, a retry exits
@@ -151,11 +165,12 @@ position it fetched may not yet reflect the offset.
 ### Offset a position
 
 Before sending an offset, `counter_trade` checks active parent orders for the
-market. An active standalone stop or a configured exit of an active IFDOCO
-strategy on the offset side blocks the trade. IFDOCO details show the configured
-legs, so the check also covers conditional exits awaiting activation. An
-unverifiable lookup blocks the trade. The command prints the parent order ID
-when available so you can resolve the order before retrying.
+market. An active standalone stop, stop-limit, or trailing stop on the offset
+side blocks the trade, as does a configured exit of an active OCO or IFDOCO
+strategy that matches the offset market and side. The check covers conditional
+exits awaiting activation. An unverifiable lookup blocks the trade. The
+command prints the parent order ID when available so you can resolve the
+order before retrying.
 
 After checking for stops, the command reads net exposure again and aborts if it
 has changed.

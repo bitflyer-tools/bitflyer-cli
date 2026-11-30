@@ -175,6 +175,75 @@ describe CounterTradeCommand, :stop_state do
     end
   end
 
+  context 'when checking active OCO exits' do
+    let(:position_side) { 'BUY' }
+    let(:positions) { [position(side: position_side, price: 1_000_000, size: 0.2)] }
+    let(:parent) { { 'id' => 1, 'parent_order_id' => 'JCO-oco', 'parent_order_type' => 'OCO' } }
+    let(:detail) { { 'order_method' => 'OCO', 'parameters' => legs } }
+    let(:legs) { [oco_leg('SELL'), oco_leg('SELL')] }
+
+    before do
+      stub_responses(private_client, parent_orders: [parent])
+      allow(private_client).to receive(:parent_order).with(parent_order_id: 'JCO-oco').and_return(detail)
+    end
+
+    def oco_leg(side, product_code = 'FX_BTC_JPY')
+      { 'product_code' => product_code, 'side' => side }
+    end
+
+    it 'blocks a market sell for a long position' do
+      expect { run_command }.to raise_error(Thor::Error, /Active OCO exit.*JCO-oco/)
+      expect(private_client).not_to have_received(:send_child_order)
+    end
+
+    context 'when the list omits the parent order type' do
+      let(:parent) { { 'id' => 1, 'parent_order_id' => 'JCO-oco' } }
+
+      it 'blocks the offset using the order method from the detail' do
+        expect { run_command }.to raise_error(Thor::Error, /Active OCO exit.*JCO-oco/)
+        expect(private_client).not_to have_received(:send_child_order)
+      end
+    end
+
+    context 'with a short position and a conflicting second leg' do
+      let(:position_side) { 'SELL' }
+      let(:legs) { [oco_leg('BUY', 'BTC_JPY'), oco_leg('BUY')] }
+
+      it 'blocks a market buy' do
+        expect { run_command }.to raise_error(Thor::Error, /Active OCO exit.*JCO-oco/)
+        expect(private_client).not_to have_received(:send_child_order)
+      end
+    end
+
+    context 'with unverifiable details' do
+      it 'blocks submission when the lookup times out' do
+        allow(private_client).to receive(:parent_order).with(parent_order_id: 'JCO-oco').and_raise(Net::ReadTimeout)
+
+        expect { run_command }.to raise_error(Thor::Error, /Could not verify active OCO exits.*JCO-oco/)
+        expect(private_client).not_to have_received(:send_child_order)
+      end
+
+      context 'when the response omits a leg' do
+        let(:legs) { [oco_leg('BUY')] }
+
+        it 'blocks submission' do
+          expect { run_command }.to raise_error(Thor::Error, /Could not verify active OCO exits.*JCO-oco/)
+          expect(private_client).not_to have_received(:send_child_order)
+        end
+      end
+    end
+
+    context 'with verified nonconflicting legs' do
+      let(:legs) { [oco_leg('BUY'), oco_leg('SELL', 'BTC_JPY')] }
+
+      it 'allows the market sell' do
+        expect { run_command }.to output("Clear position SELL / 0.2\n").to_stdout
+        expect(private_client).to have_received(:send_child_order)
+          .with(product_code: 'FX_BTC_JPY', child_order_type: 'MARKET', side: 'SELL', size: 0.2).once
+      end
+    end
+  end
+
   context 'when checking for active protective stops' do
     let(:positions) { [position(side: 'BUY', price: 1_000_000, size: 0.2)] }
     let(:stop) do
@@ -182,11 +251,82 @@ describe CounterTradeCommand, :stop_state do
     end
 
     it 'allows an offset when the active orders contain no protective stop for the position' do
-      stub_responses(private_client, parent_orders: [stop.merge('side' => 'BUY'), { 'parent_order_type' => 'OCO' }])
+      stub_responses(private_client, parent_orders: [stop.merge('side' => 'BUY'), { 'parent_order_type' => 'LIMIT' }])
 
       expect { run_command }.to output("Clear position SELL / 0.2\n").to_stdout
       expect(private_client).to have_received(:send_child_order)
         .with(product_code: 'FX_BTC_JPY', child_order_type: 'MARKET', side: 'SELL', size: 0.2).once
+    end
+
+    %w[STOP_LIMIT TRAIL].each do |type|
+      context "with an active standalone #{type} order" do
+        let(:entry) { stop.merge('parent_order_type' => type, 'parent_order_id' => 'JCO-conditional') }
+        let(:parameter) { { 'product_code' => 'FX_BTC_JPY', 'condition_type' => type } }
+
+        it 'blocks a same-side order identified by the list row' do
+          stub_responses(private_client, parent_orders: [entry])
+          expect(private_client).not_to receive(:parent_order)
+
+          expect { run_command }.to raise_error(Thor::Error, /Active protective stop.*JCO-conditional/)
+          expect(private_client).not_to have_received(:send_child_order)
+        end
+
+        it 'allows an opposite-side order identified by the list row' do
+          stub_responses(private_client, parent_orders: [entry.merge('side' => 'BUY')])
+          expect(private_client).not_to receive(:parent_order)
+
+          expect { run_command }.to output("Clear position SELL / 0.2\n").to_stdout
+          expect(private_client).to have_received(:send_child_order)
+            .with(product_code: 'FX_BTC_JPY', child_order_type: 'MARKET', side: 'SELL', size: 0.2).once
+        end
+
+        it 'blocks a same-side order when the side must be resolved from the parent detail' do
+          stub_responses(private_client, parent_orders: [entry.except('side')],
+                                         parent_order: { 'order_method' => 'SIMPLE',
+                                                         'parameters' => [parameter.merge('side' => 'SELL')] })
+
+          expect { run_command }.to raise_error(Thor::Error, /Active protective stop.*JCO-conditional/)
+          expect(private_client).to have_received(:parent_order).with(parent_order_id: 'JCO-conditional')
+          expect(private_client).not_to have_received(:send_child_order)
+        end
+
+        it 'allows an order whose opposite side is verified in the parent detail' do
+          stub_responses(private_client, parent_orders: [entry.except('side')],
+                                         parent_order: { 'order_method' => 'SIMPLE',
+                                                         'parameters' => [parameter.merge('side' => 'BUY')] })
+
+          expect { run_command }.to output("Clear position SELL / 0.2\n").to_stdout
+          expect(private_client).to have_received(:parent_order).with(parent_order_id: 'JCO-conditional')
+          expect(private_client).to have_received(:send_child_order)
+            .with(product_code: 'FX_BTC_JPY', child_order_type: 'MARKET', side: 'SELL', size: 0.2).once
+        end
+
+        it 'blocks when the parent detail does not establish the side' do
+          stub_responses(private_client, parent_orders: [entry.except('side')],
+                                         parent_order: { 'order_method' => 'SIMPLE', 'parameters' => [parameter] })
+
+          expect { run_command }.to raise_error(Thor::Error, /Could not verify active protective stops.*JCO-conditional/)
+          expect(private_client).not_to have_received(:send_child_order)
+        end
+
+        it 'reports the parent order ID and blocks when the detail omits the condition type' do
+          stub_responses(private_client, parent_orders: [entry.except('side')],
+                                         parent_order: { 'order_method' => 'SIMPLE', 'parameters' => [
+                                           parameter.except('condition_type').merge('side' => 'BUY')
+                                         ] })
+
+          expect { run_command }.to raise_error(Thor::Error, /Could not verify active protective stops.*JCO-conditional/)
+          expect(private_client).not_to have_received(:send_child_order)
+        end
+
+        it 'reports the parent order ID and blocks when the detail has no parameters' do
+          stub_responses(private_client, parent_orders: [entry.except('side')],
+                                         parent_order: { 'order_method' => 'SIMPLE', 'parameters' => [] })
+
+          expect { run_command }.to raise_error(Thor::Error, /Could not verify active protective stops.*JCO-conditional/)
+          expect(private_client).not_to have_received(:send_child_order)
+        end
+      end
     end
 
     it 'aborts without recording or submitting an offset when a stop flattens the position during lookup' do
@@ -202,7 +342,7 @@ describe CounterTradeCommand, :stop_state do
     end
 
     it 'blocks even a smaller protective stop on a later page' do
-      first_page = (2..101).map { |id| { 'id' => id, 'parent_order_type' => 'OCO' } }
+      first_page = (2..101).map { |id| { 'id' => id, 'parent_order_type' => 'LIMIT' } }
       query = { product_code: 'FX_BTC_JPY', parent_order_state: 'ACTIVE', count: 100 }
       allow(private_client).to receive(:parent_orders).with(**query, before: nil).and_return(first_page)
       allow(private_client).to receive(:parent_orders).with(**query, before: 2).and_return([stop.merge('size' => 0.01)])
@@ -212,7 +352,7 @@ describe CounterTradeCommand, :stop_state do
     end
 
     it 'blocks when pagination cannot advance' do
-      page = (1..100).map { |id| { 'id' => id, 'parent_order_type' => 'OCO' } }
+      page = (1..100).map { |id| { 'id' => id, 'parent_order_type' => 'LIMIT' } }
       stub_responses(private_client, parent_orders: page)
 
       expect { run_command }.to raise_error(Thor::Error, /Could not paginate/)

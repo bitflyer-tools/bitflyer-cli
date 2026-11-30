@@ -426,13 +426,6 @@ describe StopByRangeCommand, :stop_state do
       expect(private_client).to have_received(:send_parent_order).exactly(2).times
     end
 
-    it 'blocks a different stop on the same closing side while the original is unresolved' do
-      expect { run }.to output(/Set stop order/).to_stdout
-
-      expect { run(6000) }.to output(/awaiting confirmation/).to_stdout
-      expect(private_client).to have_received(:send_parent_order).once
-    end
-
     ['', 'completed:'].each do |prefix|
       it "requires reconciliation for a legacy #{prefix.empty? ? 'acceptance ID' : 'completion marker'}" do
         stop = stop_order(side: 'SELL', trigger_price: 995_000.0, size: 0.2).fetch(:parameters).first
@@ -499,10 +492,26 @@ describe StopByRangeCommand, :stop_state do
       [first, second].compact.each { |thread| thread.kill.join }
     end
 
-    it 'blocks a stop at a different range while an earlier submission is unresolved' do
+    it 'reports the recorded stop when a retry changes the range and position size' do
       expect { run }.to output(/Set stop order/).to_stdout
-      expect { run(6000) }.to output(/Previous stop order SELL \/ 994000.*awaiting confirmation/).to_stdout
+      stub_responses(private_client, positions: [position(side: 'BUY', price: 1_000_000, size: 0.3)])
+
+      id = response.fetch('parent_order_acceptance_id')
+      expect { run(6000) }.to output("Previous stop order SELL / 995000.0 / 0.2 (#{id}): awaiting confirmation\n")
+        .to_stdout
       expect(private_client).to have_received(:send_parent_order).once
+    end
+
+    it 'reports an unresolved legacy acceptance ID with unavailable parameters' do
+      stop = stop_order(side: 'SELL', trigger_price: 995_000.0, size: 0.2).fetch(:parameters).first
+      submission = Bitflyer::Cli::StopSubmission.new('key', stop)
+      id = response.fetch('parent_order_acceptance_id')
+      FileUtils.mkdir_p(File.dirname(submission.path))
+      File.write(submission.path, id)
+
+      expect { run(6000) }.to output("Previous stop order (#{id}): awaiting confirmation (parameters unavailable)\n")
+        .to_stdout
+      expect(private_client).not_to have_received(:send_parent_order)
     end
 
     it 'submits once and reports the pending submission across ranges when both runs overlap' do
@@ -544,7 +553,8 @@ describe StopByRangeCommand, :stop_state do
       allow(private_client).to receive(:send_parent_order).and_raise(Timeout::Error)
       expect { run }.to raise_error(Bitflyer::Cli::StopSubmission::Unverified, /communication error/)
 
-      expect { run }.to raise_error(Bitflyer::Cli::StopSubmission::Unverified, /unverified.*awaiting confirmation/)
+      expect { run(6000) }.to raise_error(Bitflyer::Cli::StopSubmission::Unverified,
+                                         %r{Stop order SELL / 995000\.0 / 0\.2 is unverified and awaiting confirmation})
       expect(private_client).to have_received(:send_parent_order).once
     end
 
