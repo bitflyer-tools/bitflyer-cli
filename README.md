@@ -25,8 +25,19 @@ This market uses `FX_BTC_JPY` as its API product code.
 
 Requires Ruby 3.3 or later.
 
+Install the published gem from RubyGems.org:
+
 ```sh
 gem install bitflyer-cli
+```
+
+To use commands documented here that are still awaiting a gem release, check out
+this repository and run these commands from its root:
+
+```sh
+gem build bitflyer-cli.gemspec --output bitflyer-cli-local.gem
+gem install ./bitflyer-cli-local.gem
+bitflyer help
 ```
 
 ## Quick start
