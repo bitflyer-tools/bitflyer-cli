@@ -45,10 +45,14 @@ The display can show `Current: Stale` while it waits for its first price.
 Press `Ctrl+C` to return to the shell.
 
 Add `--notify-webhook-file PATH` with `--alert-price PRICE` and/or
-`--alert-balance BALANCE` to get a one-time webhook notification (compatible
-with Slack and Discord incoming webhooks) when the live price or the
-estimated balance crosses that value, so you do not have to keep the terminal
-in view to catch it.
+`--alert-balance BALANCE` to receive Slack- or Discord-compatible webhook
+notifications. The first reading for each alert establishes its starting side.
+
+- The live price triggers a notification each time it rises from below its
+  threshold to the threshold or higher, or falls back below it.
+- The estimated balance triggers a notification each time it drops from at or
+  above its threshold to below it. Recovering to the threshold or higher lets
+  the next drop trigger another notification.
 
 Create a private file for the webhook URL.
 
