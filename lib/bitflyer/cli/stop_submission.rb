@@ -47,11 +47,11 @@ module Bitflyer
         return archived_completion unless pending
 
         acceptance_id, parameters, completed = pending
-        return [acceptance_id, nil] if acceptance_id == UNVERIFIED
+        return [acceptance_id, nil, nil, parameters] if acceptance_id == UNVERIFIED
 
         state = completed ? 'COMPLETED' : StopSubmissionHistory.terminal_state(acceptance_id, lookup, path)
         return reconcile_completion(acceptance_id, parameters, completed) if state == 'COMPLETED'
-        return [acceptance_id, nil] unless state
+        return [acceptance_id, nil, nil, parameters] unless state
 
         File.unlink(path)
         archived_completion
@@ -75,7 +75,7 @@ module Bitflyer
         id = TerminalText.escape(acceptance_id)
         raise_unverified("Completed stop (#{id}) has unknown parameters and requires reconciliation.") unless parameters
 
-        return [acceptance_id, 'COMPLETED', path] if parameters == @parameters
+        return [acceptance_id, 'COMPLETED', path, parameters] if parameters == @parameters
 
         StopSubmissionRecord.archive(path, status, parameters)
         File.unlink(path)

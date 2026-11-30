@@ -116,6 +116,8 @@ Runs on the same machine and OS account coordinate when they use the same API
 key, market, and closing side. The CLI tracks accepted stops in a local submission
 record. It stores records under
 `$XDG_STATE_HOME/bitflyer-cli/stops` (default `~/.local/state/bitflyer-cli/stops`).
+If a previously accepted stop is still awaiting confirmation, the retry shows its
+acceptance ID and recorded trigger price and size, when available.
 If a connection error, HTTP 5xx response, or conflicting acceptance and error
 fields leave acceptance unverified, the CLI exits with status 1 and prints the
 submission record's path. While acceptance remains unverified, a retry exits
