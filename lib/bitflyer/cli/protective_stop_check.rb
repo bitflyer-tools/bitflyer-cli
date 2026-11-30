@@ -12,6 +12,7 @@ module Bitflyer
   module Cli
     class ProtectiveStopCheck
       PROTECTIVE_STOP_TYPES = %w[STOP STOP_LIMIT TRAIL].freeze
+      EXIT_STRATEGIES = { 'OCO' => 2, 'IFDOCO' => 3 }.freeze
 
       def initialize(client, product_code)
         @product_code = product_code
@@ -49,7 +50,8 @@ module Bitflyer
       end
 
       def protective_stop?(order, offset_side)
-        return verify_ifdoco!(order, offset_side) if order['parent_order_type'] == 'IFDOCO'
+        strategy = order['parent_order_type']
+        return verify_exits!(order, offset_side, strategy) if EXIT_STRATEGIES.key?(strategy)
 
         case ActiveStopClassifier.from_list(order, offset_side, stop_types: PROTECTIVE_STOP_TYPES)
         when :not_stop, :opposite_side then false
@@ -61,17 +63,20 @@ module Bitflyer
       def protective_stop_from_detail?(order, offset_side)
         detail = @classifier.parent_order_detail(order.fetch('parent_order_id'))
         type = order['parent_order_type']
-        if PROTECTIVE_STOP_TYPES.include?(type)
-          parameter = @classifier.standalone_stop(detail, stop_types: [type])
-          return verified_side(parameter, order) == offset_side if parameter
+        return verified_stop_side(detail, order, type) == offset_side if PROTECTIVE_STOP_TYPES.include?(type)
 
-          raise Thor::Error, "Could not verify active protective stops: unknown order type#{order_identifier(order)}."
-        end
-
-        return verify_ifdoco!(order, offset_side, detail) if detail['order_method'] == 'IFDOCO'
+        strategy = detail['order_method']
+        return verify_exits!(order, offset_side, strategy, detail) if EXIT_STRATEGIES.key?(strategy)
 
         parameter = @classifier.standalone_stop(detail, stop_types: PROTECTIVE_STOP_TYPES)
         parameter ? verified_side(parameter, order) == offset_side : false
+      end
+
+      def verified_stop_side(detail, order, type)
+        parameter = @classifier.standalone_stop(detail, stop_types: [type])
+        return verified_side(parameter, order) if parameter
+
+        raise Thor::Error, "Could not verify active protective stops: unknown order type#{order_identifier(order)}."
       end
 
       def verified_side(parameter, order)
@@ -81,31 +86,47 @@ module Bitflyer
         raise Thor::Error, "Could not verify active protective stops: unknown side#{order_identifier(order)}."
       end
 
-      def verify_ifdoco!(order, offset_side, detail = nil)
+      def verify_exits!(order, offset_side, strategy, detail = nil)
         identifier = order_identifier(order)
-        detail ||= @classifier.parent_order_detail(order['parent_order_id']) if identifier
-        raise Thor::Error, "Could not verify active IFDOCO exits#{identifier}." unless valid_ifdoco_detail?(detail)
+        error = "Could not verify active #{strategy} exits#{identifier}."
+        order_id = order['parent_order_id']
+        detail ||= @classifier.parent_order_detail(order_id) if nonblank_string?(order_id)
+        raise Thor::Error, error unless valid_exit_detail?(detail, strategy)
 
-        # Active parent details describe configured legs, including conditional exits awaiting a trigger.
-        return false if detail['parameters'].drop(1).none? { |leg| leg['side'] == offset_side }
+        return false unless conflicting_exit?(detail, offset_side)
 
-        raise Thor::Error, "Active IFDOCO exit#{identifier} can conflict with the counter trade."
+        raise Thor::Error, "Active #{strategy} exit#{identifier} can conflict with the counter trade."
       rescue ParentOrderLookup::LookupFailed, *PersistentHTTPClient::COMMUNICATION_ERRORS
-        raise Thor::Error, "Could not verify active IFDOCO exits#{identifier}."
+        raise Thor::Error, error
       end
 
-      def valid_ifdoco_detail?(detail)
-        return false unless detail && detail['order_method'] == 'IFDOCO'
+      def conflicting_exit?(detail, offset_side)
+        detail.fetch('parameters').last(2).any? do |leg|
+          leg['product_code'] == @product_code && leg['side'] == offset_side
+        end
+      end
+
+      def valid_exit_detail?(detail, strategy)
+        return false unless detail && detail['order_method'] == strategy
 
         legs = detail.fetch('parameters')
-        legs.size == 3 && legs.all? do |leg|
-          leg.is_a?(Hash) && leg['product_code'] == @product_code && %w[BUY SELL].include?(leg['side'])
+        legs.size == EXIT_STRATEGIES.fetch(strategy) && legs.all? do |leg|
+          leg.is_a?(Hash) && %w[BUY SELL].include?(leg['side']) &&
+            valid_exit_product?(leg['product_code'], strategy)
         end
+      end
+
+      def valid_exit_product?(product_code, strategy)
+        strategy == 'OCO' ? nonblank_string?(product_code) : product_code == @product_code
+      end
+
+      def nonblank_string?(value)
+        value.is_a?(String) && !value.strip.empty?
       end
 
       def order_identifier(order)
         id = order.values_at('parent_order_id', 'parent_order_acceptance_id').find do |value|
-          value.is_a?(String) && !value.strip.empty?
+          nonblank_string?(value)
         end
         " (#{TerminalText.escape(id)})" if id
       end
