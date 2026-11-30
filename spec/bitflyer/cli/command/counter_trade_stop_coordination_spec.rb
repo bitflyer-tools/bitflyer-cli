@@ -28,10 +28,11 @@ describe 'Coordinating protective stops with counter trades', :stop_state do
 
   context 'with malformed standalone parent order details' do
     let(:stop_leg) { { 'product_code' => 'FX_BTC_JPY', 'condition_type' => 'STOP' } }
+    let(:parameters) { [leg] }
 
     before do
       stub_responses(private_client, parent_orders: [{ 'parent_order_id' => 'JCO-stop' }],
-                                     parent_order: { 'order_method' => 'SIMPLE', 'parameters' => [leg] })
+                                     parent_order: { 'order_method' => 'SIMPLE', 'parameters' => parameters })
     end
 
     shared_examples 'a failed parent order lookup' do
@@ -46,6 +47,12 @@ describe 'Coordinating protective stops with counter trades', :stop_state do
 
     context 'when the only leg is null' do
       let(:leg) { nil }
+
+      include_examples 'a failed parent order lookup'
+    end
+
+    context 'when a valid leg is followed by a null leg' do
+      let(:parameters) { [stop_leg.merge('side' => 'BUY'), nil] }
 
       include_examples 'a failed parent order lookup'
     end
