@@ -11,6 +11,8 @@ require 'bitflyer/cli/terminal_text'
 module Bitflyer
   module Cli
     class ProtectiveStopCheck
+      PROTECTIVE_STOP_TYPES = %w[STOP STOP_LIMIT TRAIL].freeze
+
       def initialize(client, product_code)
         @product_code = product_code
         @lookup = ParentOrderLookup.new(client, product_code)
@@ -49,16 +51,34 @@ module Bitflyer
       def protective_stop?(order, offset_side)
         return verify_ifdoco!(order, offset_side) if order['parent_order_type'] == 'IFDOCO'
 
-        case ActiveStopClassifier.from_list(order, offset_side)
+        case ActiveStopClassifier.from_list(order, offset_side, stop_types: PROTECTIVE_STOP_TYPES)
         when :not_stop, :opposite_side then false
         when :same_side then true
-        else
-          detail = @classifier.parent_order_detail(order.fetch('parent_order_id'))
-          return verify_ifdoco!(order, offset_side, detail) if detail['order_method'] == 'IFDOCO'
-
-          parameter = @classifier.standalone_stop(detail)
-          parameter ? parameter['side'] == offset_side : false
+        else protective_stop_from_detail?(order, offset_side)
         end
+      end
+
+      def protective_stop_from_detail?(order, offset_side)
+        detail = @classifier.parent_order_detail(order.fetch('parent_order_id'))
+        type = order['parent_order_type']
+        if PROTECTIVE_STOP_TYPES.include?(type)
+          parameter = @classifier.standalone_stop(detail, stop_types: [type])
+          return verified_side(parameter, order) == offset_side if parameter
+
+          raise Thor::Error, "Could not verify active protective stops: unknown order type#{order_identifier(order)}."
+        end
+
+        return verify_ifdoco!(order, offset_side, detail) if detail['order_method'] == 'IFDOCO'
+
+        parameter = @classifier.standalone_stop(detail, stop_types: PROTECTIVE_STOP_TYPES)
+        parameter ? verified_side(parameter, order) == offset_side : false
+      end
+
+      def verified_side(parameter, order)
+        side = parameter['side']
+        return side if %w[BUY SELL].include?(side)
+
+        raise Thor::Error, "Could not verify active protective stops: unknown side#{order_identifier(order)}."
       end
 
       def verify_ifdoco!(order, offset_side, detail = nil)
