@@ -98,6 +98,14 @@ describe Bitflyer::Cli::AlertNotifier do
       expect(http).not_to have_received(:request)
     end
 
+    it 'notifies again after the balance recovers to the threshold and drops below it' do
+      [40_000, 60_000, 40_000, 30_000, 50_000, 40_000].each do |balance|
+        check_alerts(price: nil, balance: balance)
+      end
+
+      expect(http).to have_received(:request).twice
+    end
+
     it 'ignores a missing balance' do
       check_alerts(price: nil, balance: nil)
       check_alerts(price: nil, balance: nil)
