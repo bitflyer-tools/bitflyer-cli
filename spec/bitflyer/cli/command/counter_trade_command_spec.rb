@@ -129,13 +129,15 @@ describe CounterTradeCommand, :stop_state do
         "#{stop.path}.completed-#{digest}".tap { |path| records.write(path, 'completed:accepted', parameters) }
       end
       records.write(stop.path, 'unverified', [992_000, 0.2])
-      expect(stop.reconcile(nil, nil)).to eq(['accepted', 'COMPLETED', legacy_paths.first])
+      parameters = [995_000, 0.2]
+      expect(stop.reconcile(nil, nil)).to eq(['accepted', 'COMPLETED', legacy_paths.first, parameters])
 
       expect { described_class.new.run }.to raise_error(Thor::Error, /protective stop submission is unverified/)
       archive_directory = File.join(directory, 'completed')
       expect(Dir.children(directory)).to contain_exactly('completed', File.basename(stop.path))
       expect(Dir.children(archive_directory)).to match_array(legacy_paths.map { |path| File.basename(path) })
-      expect(stop.reconcile(nil, nil)).to eq(['accepted', 'COMPLETED', File.join(archive_directory, File.basename(legacy_paths.first))])
+      archived_path = File.join(archive_directory, File.basename(legacy_paths.first))
+      expect(stop.reconcile(nil, nil)).to eq(['accepted', 'COMPLETED', archived_path, parameters])
 
       allow(Dir).to receive(:children).and_call_original
       expect(Dir).to receive(:children).with(directory).once.and_call_original
