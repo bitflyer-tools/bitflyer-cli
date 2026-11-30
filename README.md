@@ -147,11 +147,12 @@ position it fetched may not yet reflect the offset.
 ### Offset a position
 
 Before sending an offset, `counter_trade` checks active parent orders for the
-market. An active standalone stop or a configured exit of an active OCO or
-IFDOCO strategy blocks the trade if it matches the offset market and side. The
-check covers conditional exits awaiting activation. An unverifiable lookup
-blocks the trade. The command prints the parent order ID when available so you
-can resolve the order before retrying.
+market. An active standalone stop, stop-limit, or trailing stop on the offset
+side blocks the trade, as does a configured exit of an active OCO or IFDOCO
+strategy that matches the offset market and side. The check covers conditional
+exits awaiting activation. An unverifiable lookup blocks the trade. The
+command prints the parent order ID when available so you can resolve the
+order before retrying.
 
 After checking for stops, the command reads net exposure again and aborts if it
 has changed.
