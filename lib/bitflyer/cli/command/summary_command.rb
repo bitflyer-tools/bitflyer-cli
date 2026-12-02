@@ -159,7 +159,7 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
 
     Bitflyer::Cli::AlertNotifier.new(webhook_url: webhook_url, alert_price: alert_price, alert_balance: alert_balance)
   rescue Bitflyer::Cli::AlertNotifier::InvalidWebhookURL
-    raise Thor::Error, '--notify-webhook must be a valid HTTP or HTTPS URL'
+    raise Thor::Error, '--notify-webhook must be a valid HTTPS URL'
   end
 
   def start_alert_delivery

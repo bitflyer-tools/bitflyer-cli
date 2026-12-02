@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'bitflyer/cli/before_pagination'
 require 'bitflyer/cli/has_http_client'
 require 'bitflyer/cli/persistent_http_client'
 require 'bitflyer/cli/terminal_text'
@@ -8,6 +9,8 @@ class OpenOrdersCommand
   include HasHTTPClient
 
   class LookupFailed < StandardError; end
+
+  PAGE_SIZE = 100
 
   def run
     child_rows = active_child_rows
@@ -29,10 +32,24 @@ class OpenOrdersCommand
   end
 
   def active_parent_rows
-    parents = fetch_orders('parent') do
-      persistent_http_client.parent_orders(product_code: 'FX_BTC_JPY', parent_order_state: 'ACTIVE')
+    rows = []
+    before = nil
+    loop do
+      page = active_parent_page(before)
+      rows.concat(order_rows(page, 'parent') { |order| parent_row(order) })
+      before = Bitflyer::Cli::BeforePagination.next_cursor(page, before: before, page_size: PAGE_SIZE)
+      return rows unless before
     end
-    order_rows(parents, 'parent') { |order| parent_row(order) }
+  rescue Bitflyer::Cli::BeforePagination::InvalidPage
+    raise_lookup_failed('parent', nil, fallback: 'Could not verify the pagination cursor.')
+  end
+
+  def active_parent_page(before)
+    fetch_orders('parent') do
+      persistent_http_client.parent_orders(
+        product_code: 'FX_BTC_JPY', parent_order_state: 'ACTIVE', count: PAGE_SIZE, before: before
+      )
+    end
   end
 
   def fetch_orders(type)

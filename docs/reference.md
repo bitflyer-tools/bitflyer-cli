@@ -13,7 +13,7 @@ All market and account operations use the BTC-CFD/JPY product
 | `bitflyer executions` | Up to 100 recent account fills. Use either `--child-order-id ID` or `--child-order-acceptance-id ID` to filter by order. Add `--all` to page through the full history, and `--export PATH` to write CSV instead of a table. |
 
 `--notify-webhook` posts a JSON body with `text` and `content` fields, compatible
-with Slack and Discord incoming webhooks. The URL must use HTTP or HTTPS.
+with Slack and Discord incoming webhooks. The URL must use HTTPS.
 `--alert-price` checks each execution in the live price feed. It fires each
 time the price rises from below the threshold to the threshold or higher, or
 falls below the threshold from at or above it.
