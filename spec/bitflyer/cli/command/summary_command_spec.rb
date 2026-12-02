@@ -770,13 +770,15 @@ describe SummaryCommand do
       end
     end
 
-    it 'reports an invalid URL without exposing file contents' do
-      expect(private_client).not_to receive(:positions)
-      Tempfile.create('webhook') do |file|
-        file.write("ftp://example.com/hook/secret\n")
-        file.flush
-        expect { described_class.new(notify_webhook_file: file.path) }
-          .to raise_error(Thor::Error, '--notify-webhook-file must contain a valid HTTP or HTTPS URL')
+    %w[http ftp].each do |scheme|
+      it "rejects #{scheme} URLs without exposing file contents" do
+        expect(private_client).not_to receive(:positions)
+        Tempfile.create('webhook') do |file|
+          file.write("#{scheme}://example.com/hook/secret\n")
+          file.flush
+          expect { described_class.new(notify_webhook_file: file.path) }
+            .to raise_error(Thor::Error, '--notify-webhook-file must contain a valid HTTPS URL')
+        end
       end
     end
 
@@ -788,13 +790,13 @@ describe SummaryCommand do
     end
   end
 
-  ['', '/hook', 'https:///hook', 'ftp://example.com/hook', 'https://exa mple.com/hook',
+  ['', '/hook', 'https:///hook', 'http://example.com/hook', 'ftp://example.com/hook', 'https://exa mple.com/hook',
    'https://example.com:65536/hook'].each do |url|
     it "rejects the invalid webhook URL #{url.inspect} before any lookup" do
       expect(private_client).not_to receive(:positions)
 
       expect { described_class.new(notify_webhook: url) }
-        .to raise_error(Thor::Error, '--notify-webhook must be a valid HTTP or HTTPS URL')
+        .to raise_error(Thor::Error, '--notify-webhook must be a valid HTTPS URL')
     end
   end
 

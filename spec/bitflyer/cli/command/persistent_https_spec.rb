@@ -14,7 +14,7 @@ describe 'Persistent exchange HTTPS' do
     let(:lookup_requests) do
       [
         [1, 'GET', '/v1/me/getchildorders?product_code=FX_BTC_JPY&child_order_state=ACTIVE'],
-        [1, 'GET', '/v1/me/getparentorders?product_code=FX_BTC_JPY&parent_order_state=ACTIVE']
+        [1, 'GET', active_parent_orders_path]
       ]
     end
 

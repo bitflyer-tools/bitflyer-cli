@@ -215,8 +215,9 @@ file in place.
 
 Run `bitflyer open_orders` to see active orders for `FX_BTC_JPY`. The child order list
 shows the remaining size after any partial fills. The parent strategy list shows
-the strategy type, such as STOP or IFDOCO, and the order date. The list uses the
-exchange's default result limit.
+the strategy type, such as STOP or IFDOCO, and the order date. The CLI fetches
+all pages of active parent strategies and reports a lookup error if it cannot
+verify a page. The child order list uses the exchange's default result limit.
 
 Run `bitflyer cancel_all` to request cancellation of all child orders for
 `FX_BTC_JPY`. To cancel a parent strategy, use
