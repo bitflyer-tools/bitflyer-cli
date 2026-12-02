@@ -5,7 +5,8 @@ require 'bitflyer/cli'
 begin
   Bitflyer::Cli::Runner.start
 rescue Authorization::MissingCredentials, CancelAllCommand::Rejected, CancelOrderCommand::Failed,
-       OpenOrdersCommand::LookupFailed, ExecutionsCommand::LookupFailed, StopByRangeCommand::LookupFailed,
+       OpenOrdersCommand::LookupFailed, ExecutionsCommand::LookupFailed, ExecutionsCommand::ExportFailed,
+       StopByRangeCommand::LookupFailed,
        Bitflyer::Cli::StopSubmission::Unverified, Bitflyer::Cli::OrderRejected, Bitflyer::Cli::OrderRejected::Unverified,
        HasHTTPClient::TickerError, HasHTTPClient::AccountLookupFailed => e
   abort e.message
