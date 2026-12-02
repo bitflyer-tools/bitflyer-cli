@@ -3,12 +3,14 @@
 require 'digest'
 require 'json'
 require 'bitflyer/cli/durable_file'
+require 'bitflyer/cli/submission_state_directory'
 
 module Bitflyer
   module Cli
     module StopSubmissionRecord
       UNVERIFIED = 'unverified'
       COMPLETED_PREFIX = 'completed:'
+      COMPLETION_NAME = /\A[0-9a-f]{64}\.completed-[0-9a-f]{64}\z/
 
       def self.read_file(path)
         File.read(path, mode: File::RDONLY | File::NOFOLLOW)
@@ -23,8 +25,11 @@ module Bitflyer
       end
 
       def self.read_completion(path, parameters)
-        record_path = completion_path(path, parameters)
-        value = read_file(record_path)
+        legacy_path = legacy_completion_path(path, parameters)
+        record_path = archive_path(legacy_path)
+        value = read_archive(record_path)
+        record_path = legacy_path unless value
+        value ||= read_file(record_path)
         return unless value
 
         acceptance_id, saved_parameters, completed = parse(value)
@@ -38,12 +43,44 @@ module Bitflyer
       end
 
       def self.archive(path, status, parameters)
-        write(completion_path(path, parameters), status, parameters)
+        record_path = archive_path(legacy_completion_path(path, parameters))
+        SubmissionStateDirectory.prepare(File.dirname(record_path))
+        write(record_path, status, parameters)
       end
 
-      def self.completion_path(path, parameters)
+      def self.migrate_completions(directory, names)
+        archives = names.grep(COMPLETION_NAME)
+        return if archives.empty?
+
+        SubmissionStateDirectory.prepare(File.join(directory, 'completed'))
+        archives.each { |name| migrate_completion(File.join(directory, name)) }
+      end
+
+      def self.migrate_completion(legacy_path)
+        value = read_file(legacy_path)
+        return unless value
+
+        record_path = archive_path(legacy_path)
+        DurableFile.replace(record_path, read_file(record_path) || value)
+        File.unlink(legacy_path)
+      end
+
+      def self.read_archive(path)
+        directory = File.dirname(path)
+        File.lstat(directory)
+        SubmissionStateDirectory.prepare(directory)
+        read_file(path)
+      rescue Errno::ENOENT
+        nil
+      end
+
+      def self.legacy_completion_path(path, parameters)
         digest = Digest::SHA256.hexdigest(parameters.map { |value| value.to_r.to_s }.to_json)
         "#{path}.completed-#{digest}"
+      end
+
+      def self.archive_path(legacy_path)
+        File.join(File.dirname(legacy_path), 'completed', File.basename(legacy_path))
       end
 
       def self.read(value)
@@ -64,7 +101,8 @@ module Bitflyer
           parameters.all? { |value| value.is_a?(Numeric) && value.finite? && value.positive? }
       end
 
-      private_class_method :completion_path, :read, :valid_parameters?
+      private_class_method :migrate_completion, :read_archive, :legacy_completion_path, :archive_path, :read,
+                           :valid_parameters?
     end
   end
 end
