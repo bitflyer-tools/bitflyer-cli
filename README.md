@@ -265,6 +265,8 @@ An empty result prints `No executions found.` in table mode. With `--export`,
 it creates or replaces the CSV with only the header row. A failed lookup,
 including exceeding the pagination request limit, prints an error to stderr,
 exits unsuccessfully, and leaves the export destination untouched.
+If the CSV cannot be written to the requested destination, the CLI prints the
+path and the filesystem error to stderr and exits unsuccessfully.
 
 ## Troubleshooting
 

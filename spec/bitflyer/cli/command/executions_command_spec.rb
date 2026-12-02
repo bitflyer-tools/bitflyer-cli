@@ -293,6 +293,24 @@ describe ExecutionsCommand do
       end
     end
 
+    it 'preserves the destination and removes the temporary file when CSV writing fails' do
+      stub_responses(client, executions: [export_fill])
+      csv = instance_double(CSV)
+      allow(CSV).to receive(:new).and_return(csv)
+      allow(csv).to receive(:<<).with(described_class::CSV_HEADER)
+      allow(csv).to receive(:<<).with(export_fill.values_at(*described_class::FIELDS)).and_raise(Errno::ENOSPC)
+
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, 'executions.csv')
+        File.write(path, "previous export\n")
+
+        expect { described_class.new.run(export: path) }
+          .to raise_error(described_class::ExportFailed, "Could not export executions to #{path}: #{Errno::ENOSPC.new.message}")
+        expect(File.read(path)).to eq("previous export\n")
+        expect(Dir.children(directory)).to eq(['executions.csv'])
+      end
+    end
+
     it 'preserves the destination when the lookup fails' do
       allow(client).to receive(:executions).and_raise(Net::ReadTimeout)
 
