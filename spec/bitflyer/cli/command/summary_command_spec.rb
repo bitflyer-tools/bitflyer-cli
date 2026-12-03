@@ -1,5 +1,7 @@
 require 'spec_helper'
+require 'tempfile'
 require 'timeout'
+require 'tmpdir'
 
 describe SummaryCommand do
   let!(:private_client) { stub_persistent_client }
@@ -602,8 +604,12 @@ describe SummaryCommand do
     expect(private_client).to have_received(:collateral).once
   end
 
-  it 'warns when an HTTPS proxy rejects a webhook and delivers the next alert' do
-    command = described_class.new(notify_webhook: 'https://example.com/hook', alert_price: 1_010_000)
+  it 'delivers to the webhook URL from a file after an HTTPS proxy rejects the first alert' do
+    command = Tempfile.create('webhook') do |file|
+      file.write(" https://example.com/hook/secret\r\n")
+      file.flush
+      described_class.new(notify_webhook_file: file.path, alert_price: 1_010_000)
+    end
     allow(command).to receive(:start_feed).and_wrap_original { |start| start.call.tap(&:join) }
     opening_executions << [{ 'price' => 1_000_000 }, { 'price' => 1_020_000 }, { 'price' => 1_005_000 }]
 
@@ -611,14 +617,14 @@ describe SummaryCommand do
     requests = Queue.new
     http = instance_double(Net::HTTP)
     allow(http).to receive(:request) do |request|
-      requests << JSON.parse(request.body).fetch('text')
+      requests << [request.path, JSON.parse(request.body).fetch('text')]
       instance_double(Net::HTTPOK, code: '200')
     end
     allow(Net::HTTP).to receive(:start).with('example.com', 443, use_ssl: true).and_invoke(
       ->(*) { proxy_response.value }, ->(*, &send_request) { send_request.call(http) }
     )
     allow(command).to receive(:render) do
-      expect(Timeout.timeout(5) { requests.pop }).to eq('Price alert: 1005000.0 crossed 1010000')
+      expect(Timeout.timeout(5) { requests.pop }).to eq(['/hook/secret', 'Price alert: 1005000.0 crossed 1010000'])
       raise Interrupt
     end
 
@@ -744,14 +750,43 @@ describe SummaryCommand do
       expect(private_client).not_to receive(:positions)
 
       expect { described_class.new(alert_price: 1_000_000) }
-        .to raise_error(Thor::Error, '--alert-price and --alert-balance require --notify-webhook')
+        .to raise_error(Thor::Error, 'Alert thresholds require --notify-webhook-file or --notify-webhook')
     end
 
     it 'rejects --alert-balance without --notify-webhook before any lookup' do
       expect(private_client).not_to receive(:positions)
 
       expect { described_class.new(alert_balance: 40_000) }
-        .to raise_error(Thor::Error, '--alert-price and --alert-balance require --notify-webhook')
+        .to raise_error(Thor::Error, 'Alert thresholds require --notify-webhook-file or --notify-webhook')
+    end
+  end
+
+  context 'with a webhook file option' do
+    it 'rejects a missing file before any lookup' do
+      expect(private_client).not_to receive(:positions)
+      Dir.mktmpdir do |directory|
+        expect { described_class.new(notify_webhook_file: File.join(directory, 'missing')) }
+          .to raise_error(Thor::Error, 'Could not read the file specified by --notify-webhook-file')
+      end
+    end
+
+    %w[http ftp].each do |scheme|
+      it "rejects #{scheme} URLs without exposing file contents" do
+        expect(private_client).not_to receive(:positions)
+        Tempfile.create('webhook') do |file|
+          file.write("#{scheme}://example.com/hook/secret\n")
+          file.flush
+          expect { described_class.new(notify_webhook_file: file.path) }
+            .to raise_error(Thor::Error, '--notify-webhook-file must contain a valid HTTPS URL')
+        end
+      end
+    end
+
+    it 'rejects supplying both webhook options before any lookup' do
+      expect(private_client).not_to receive(:positions)
+
+      expect { described_class.new(notify_webhook_file: 'webhook', notify_webhook: 'https://example.com/hook') }
+        .to raise_error(Thor::Error, 'Use only one of --notify-webhook-file and --notify-webhook')
     end
   end
 

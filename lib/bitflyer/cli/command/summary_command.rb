@@ -151,15 +151,28 @@ class SummaryCommand # rubocop:disable Metrics/ClassLength
   end
 
   def build_alert_notifier(options)
-    webhook_url = options[:notify_webhook]
-    alert_price = options[:alert_price]
-    alert_balance = options[:alert_balance]
-    return if [webhook_url, alert_price, alert_balance].all?(&:nil?)
-    raise Thor::Error, '--alert-price and --alert-balance require --notify-webhook' unless webhook_url
+    webhook_url = resolve_webhook_url(options)
+    thresholds = { alert_price: options[:alert_price], alert_balance: options[:alert_balance] }
+    return if webhook_url.nil? && thresholds.values.all?(&:nil?)
+    raise Thor::Error, 'Alert thresholds require --notify-webhook-file or --notify-webhook' unless webhook_url
 
-    Bitflyer::Cli::AlertNotifier.new(webhook_url: webhook_url, alert_price: alert_price, alert_balance: alert_balance)
+    Bitflyer::Cli::AlertNotifier.new(webhook_url: webhook_url, **thresholds)
   rescue Bitflyer::Cli::AlertNotifier::InvalidWebhookURL
+    if options[:notify_webhook_file]
+      raise Thor::Error, '--notify-webhook-file must contain a valid HTTPS URL', cause: nil
+    end
+
     raise Thor::Error, '--notify-webhook must be a valid HTTPS URL'
+  end
+
+  def resolve_webhook_url(options)
+    path = options[:notify_webhook_file]
+    return options[:notify_webhook] unless path
+    raise Thor::Error, 'Use only one of --notify-webhook-file and --notify-webhook' if options[:notify_webhook]
+
+    File.binread(path).strip
+  rescue SystemCallError, IOError, ArgumentError
+    raise Thor::Error, 'Could not read the file specified by --notify-webhook-file'
   end
 
   def start_alert_delivery

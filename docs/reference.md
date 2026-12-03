@@ -8,12 +8,15 @@ All market and account operations use the BTC-CFD/JPY product
 
 | Command | Result |
 | --- | --- |
-| `bitflyer summary` | Live execution price, net position, spread, and estimated balance. Press Ctrl+C to exit. Add `--notify-webhook URL` with `--alert-price PRICE` and/or `--alert-balance BALANCE` to post a webhook notification on each price crossing in either direction or each downward balance crossing. |
+| `bitflyer summary` | Live execution price, net position, spread, and estimated balance. Press Ctrl+C to exit. Add `--notify-webhook-file PATH` with `--alert-price PRICE` and/or `--alert-balance BALANCE` to post a webhook notification on each price crossing in either direction or each downward balance crossing. |
 | `bitflyer open_orders` | Active child orders and parent strategies. |
 | `bitflyer executions` | Up to 100 recent account fills. Use either `--child-order-id ID` or `--child-order-acceptance-id ID` to filter by order. Add `--all` to page through the full history, and `--export PATH` to write CSV instead of a table. |
 
-`--notify-webhook` posts a JSON body with `text` and `content` fields, compatible
-with Slack and Discord incoming webhooks. The URL must use HTTPS.
+`--notify-webhook-file PATH` reads an HTTPS URL from a file, trimming
+surrounding whitespace. Keep the file readable only by your user (mode `600`).
+The legacy `--notify-webhook URL` option exposes the URL in process arguments.
+Both options require HTTPS. Supply only one webhook option. Notifications use a
+JSON body with `text` and `content` fields for Slack and Discord compatibility.
 `--alert-price` checks each execution in the live price feed. It fires each
 time the price rises from below the threshold to the threshold or higher, or
 falls below the threshold from at or above it.
@@ -23,7 +26,7 @@ starting point and fires each time the displayed balance drops from at or
 above the threshold to below it.
 If an account refresh fails, balance alerts pause until the next successful
 refresh. Price alerts continue to use fresh execution prices.
-Both options require `--notify-webhook`. Webhook delivery runs in the background
+Both thresholds require a webhook option. Webhook delivery runs in the background
 while account monitoring continues. If the queue already holds 32 pending
 alerts, new alerts are dropped with a warning on stderr. Failed deliveries also
 warn on stderr. Exiting cancels any unfinished or queued deliveries.
